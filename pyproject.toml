@@ -16,7 +16,7 @@ dependencies = [
 
 [project.optional-dependencies]
 hardware = [
-    "pi-heif>=0.22,<1",
+    "pi-heif>=1.3,<2",
     "inky==2.8.0",
 ]
 photos = ["epaper-dithering==7.1.0"]

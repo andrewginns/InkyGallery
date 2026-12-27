@@ -45,7 +45,7 @@ class AssetService:
         try:
             # Validate and encode outside the transaction. Commit the entire
             # batch, including thumbnails and queue changes, in one SQLite sync.
-            with self.assets_repo.database.connection():
+            with self.assets_repo.database.connection(write=True):
                 created = []
                 for item in prepared_uploads:
                     now = utcnow_iso()
@@ -108,9 +108,15 @@ class AssetService:
         )
 
     def list_assets(self, q=None, sort="uploaded_newest", favorite=None, limit=50, cursor=0):
-        with self.assets_repo.database.connection():
+        with self.assets_repo.database.connection() as conn:
+            if not conn.in_transaction:
+                conn.execute("BEGIN")
             items, next_cursor = self.assets_repo.list_assets(q=q, sort=sort, favorite=favorite, limit=limit, cursor=cursor)
-            return {"items": [self.serialize_asset(item["id"]) for item in items], "next_cursor": next_cursor}
+            thumbs, crops = self.assets_repo.page_metadata(items)
+        return {
+            "items": [self._serialize_asset(a, thumbs.get(a["id"], ()), crops.get(a["id"])) for a in items],
+            "next_cursor": next_cursor,
+        }
 
     def serialize_asset(self, asset_id: str):
         asset = self.assets_repo.get_asset(asset_id)
@@ -119,6 +125,10 @@ class AssetService:
         variants = self.assets_repo.list_variants(asset_id)
         thumbnails = {variant["kind"]: variant for variant in variants}
         crop_profile = self.assets_repo.get_crop_profile(asset_id)
+        return self._serialize_asset(asset, thumbnails, crop_profile)
+
+    def _serialize_asset(self, asset, thumbnails, crop_profile):
+        asset_id = asset["id"]
         source_extension = os.path.splitext(asset["filename_original"])[1].replace(".", "").lower()
         stored_extension = os.path.splitext(asset["filename_stored"])[1].replace(".", "").lower()
         stored_mime_type = mimetypes.guess_type(asset["filename_stored"])[0] or asset["mime_type"]
@@ -210,7 +220,7 @@ class AssetService:
         # No route serves this private original. Preserve EXIF and ICC for
         # decoding without another lossy JPEG generation on the display.
         (directory / "source").write_bytes(payload)
-        with self._load_image(filename, payload) as image:
+        with self.media_store.full_size_image, self._load_image(filename, payload) as image:
             size = image.size
             if extension in {"heic", "heif"}:
                 extension = "png"
@@ -235,10 +245,16 @@ class AssetService:
             }
 
     def update_asset(self, asset_id: str, updates: dict):
+        if not isinstance(updates, dict) or set(updates) - {"caption", "favorite"}:
+            raise ValueError("Expected caption or favorite")
         safe_updates = {}
         if "caption" in updates:
+            if updates["caption"] is not None and not isinstance(updates["caption"], str):
+                raise ValueError("Caption must be text or null")
             safe_updates["caption"] = updates["caption"]
         if "favorite" in updates:
+            if not isinstance(updates["favorite"], bool):
+                raise ValueError("Favorite must be a boolean")
             safe_updates["favorite"] = int(bool(updates["favorite"]))
         safe_updates["updated_at"] = utcnow_iso()
         asset = self.assets_repo.update_asset(asset_id, safe_updates)
@@ -247,9 +263,18 @@ class AssetService:
         return self.serialize_asset(asset_id)
 
     def delete_assets(self, asset_ids: list[str]):
-        for asset_id in asset_ids:
-            self.queue_repo.clear_asset_references(asset_id)
-            self.assets_repo.delete_asset(asset_id)
+        if not asset_ids or not all(isinstance(key, str) and key.replace("-", "").replace("_", "").isalnum()
+                                    for key in asset_ids):
+            raise ValueError("Invalid asset ids")
+        keys = list(dict.fromkeys(asset_ids))
+        with self.assets_repo.database.connection(write=True):
+            if not all(self.assets_repo.get_asset(key) for key in keys):
+                raise ValueError("One or more selected assets no longer exist")
+            # Foreign keys remove queue, crop and thumbnail rows atomically.
+            for asset_id in keys:
+                self.assets_repo.delete_asset(asset_id)
+            self.queue_repo.normalize_positions()
+        for asset_id in keys:
             self.media_store.delete_asset_files(asset_id)
 
     def get_original_path(self, asset_id: str) -> Path | None:
@@ -344,6 +369,8 @@ class AssetService:
         }
 
     def _normalize_crop_profile(self, asset: dict, crop_profile: dict):
+        if not isinstance(crop_profile, dict):
+            raise ValueError("Crop profile must be an object")
         required = {"x", "y", "width", "height"}
         missing = required - set(crop_profile.keys())
         if missing:
@@ -358,6 +385,8 @@ class AssetService:
         except (TypeError, ValueError) as exc:
             raise ValueError("Crop profile values must be numeric") from exc
 
+        if not all(math.isfinite(n) for n in (x, y, width, height)):
+            raise ValueError("Crop coordinates must be finite")
         if width <= 0 or height <= 0:
             raise ValueError("Crop width and height must be positive")
         if x < 0 or y < 0:
@@ -365,8 +394,9 @@ class AssetService:
         if x + width > 1.0 + 1e-6 or y + height > 1.0 + 1e-6:
             raise ValueError("Crop profile must stay within the image bounds")
 
-        min_crop_size = 0.05
-        if width < min_crop_size or height < min_crop_size:
+        # At 1× cover, one normalized edge is 1.0. A panorama can already
+        # cover less than 5% on its short crop axis before any zoom.
+        if max(width, height) < 0.05:
             raise ValueError("Crop area is too small")
 
         target_width, target_height = self.device_settings_service.get_resolution()

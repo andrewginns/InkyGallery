@@ -120,3 +120,76 @@ def test_second_upload_error_rolls_back_batch_and_queue(client, app, monkeypatch
     assert not client.get("/api/queue").json["items"]
     assert not list(service.media_store.originals_dir.iterdir())
     assert not list(service.media_store.thumbnails_dir.iterdir())
+
+
+def test_slow_frame_cache_preserves_pixels_and_honours_file_revision(tmp_path, app, monkeypatch):
+    from itertools import count
+
+    timer = count(0, 2)
+    monkeypatch.setattr("services.display_service.monotonic", lambda: next(timer))
+    service = app.extensions["display_service"]
+    path = tmp_path / "slow.png"
+    Image.new("RGB", (48, 80), (35, 76, 230)).save(path)
+    dims = (480, 800)
+
+    def load(revision):
+        return service._cached_fit(path, revision, dims, (), "cover", "blur", None)
+
+    first = load(1)
+    for rev in (2, 3, 4):
+        load(rev)
+    assert load(1).tobytes() == first.tobytes()
+    assert service.cache_info()["slow_hits"] == 1
+    Image.new("RGB", (48, 80), "green").save(path)
+    assert load(5).tobytes() != first.tobytes()
+    for rev in range(6, 18):
+        load(rev)
+    stats = service.cache_info()
+    assert 0 < stats["slow_bytes"] <= 16 * 1024 * 1024
+    assert service._slow_bytes == sum(map(len, service._slow_frames.values()))
+
+
+def test_original_decode_budget_is_shared_by_upload_and_preview(client, app, monkeypatch, sample_png_bytes):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    asset_id = client.post("/api/assets", data={"files[]": (io.BytesIO(sample_png_bytes), "first.png")}).json["created"][0]["id"]
+    upload = app.extensions["asset_service"]
+    display = app.extensions["display_service"]
+    active = threading.Event()
+    release = threading.Event()
+    preview_started = threading.Event()
+    decoded = threading.Event()
+    opened = upload._load_image
+    fit = display._apply_render_mode
+
+    def hold_original(*args):
+        with_original = opened(*args)
+        active.set()
+        assert release.wait(10)
+        return with_original
+
+    def note_preview(*args):
+        decoded.set()
+        return fit(*args)
+
+    def preview():
+        preview_started.set()
+        return display._fitted(asset_id, "cover", "none", None)
+
+    monkeypatch.setattr(upload, "_load_image", hold_original)
+    monkeypatch.setattr(display, "_apply_render_mode", note_preview)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        try:
+            new_file = pool.submit(client.post, "/api/assets", data={
+                "files[]": (io.BytesIO(sample_png_bytes), "again.png"), "duplicate_policy": "keep_both",
+            })
+            assert active.wait(5)
+            fitted = pool.submit(preview)
+            assert preview_started.wait(5)
+            assert not decoded.wait(0.25)
+        finally:
+            release.set()
+        assert new_file.result().status_code == 201
+        assert fitted.result().size == (480, 800)
+        assert decoded.is_set()

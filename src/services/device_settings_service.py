@@ -123,7 +123,9 @@ class DeviceSettingsService:
             raise ValueError("name must be a non-empty string")
         if settings.get("orientation") != "vertical":
             raise ValueError("orientation is fixed to vertical in this build")
-        if settings.get("time_format") not in {"12h", "24h"}:
+        if not isinstance(settings.get("timezone"), str) or not settings["timezone"].strip():
+            raise ValueError("timezone must be a non-empty string")
+        if settings.get("time_format") not in ("12h", "24h"):
             raise ValueError("time_format must be one of: 12h, 24h")
         if not isinstance(settings.get("inverted_image"), bool):
             raise ValueError("inverted_image must be a boolean")

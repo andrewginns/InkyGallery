@@ -11,7 +11,7 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
     @contextmanager
-    def connection(self):
+    def connection(self, *, write=False):
         # A service can group several repository calls in one transaction.
         # Each Waitress worker and the slideshow thread still own separate connections.
         current = getattr(self._local, "connection", None)
@@ -20,11 +20,11 @@ class Database:
             return
         conn = sqlite3.connect(self.path, check_same_thread=False)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute("PRAGMA busy_timeout = 5000")
         try:
             self._local.connection = conn
+            conn.execute("PRAGMA foreign_keys = ON")
+            if write:
+                conn.execute("BEGIN IMMEDIATE")
             yield conn
             conn.commit()
         except Exception:
@@ -36,16 +36,14 @@ class Database:
 
     def initialize(self, schema_path: Path):
         with self.connection() as conn:
+            # WAL is persistent for this database. Set it once, outside a transaction.
+            conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(Path(schema_path).read_text())
             # Earlier builds created this as a unique index, which breaks duplicate_policy=keep_both.
-            conn.execute("DROP INDEX IF EXISTS idx_assets_checksum_live")
-            conn.execute(
-                """
-                CREATE INDEX IF NOT EXISTS idx_assets_checksum_live
-                ON assets(checksum_sha256)
-                WHERE deleted_at IS NULL
-                """
-            )
+            if any(row["name"] == "idx_assets_checksum_live" and row["unique"]
+                   for row in conn.execute("PRAGMA index_list(assets)")):
+                conn.execute("DROP INDEX idx_assets_checksum_live")
+                conn.execute("CREATE INDEX idx_assets_checksum_live ON assets(checksum_sha256) WHERE deleted_at IS NULL")
             conn.execute(
                 """
                 INSERT OR IGNORE INTO playback_settings

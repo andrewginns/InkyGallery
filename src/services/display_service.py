@@ -1,4 +1,5 @@
 import threading
+from collections import OrderedDict
 from functools import lru_cache
 from time import monotonic
 
@@ -15,8 +16,14 @@ class DisplayService:
         self.device_settings_service = device_settings_service
         self.display_manager = display_manager
         self._decode_lock = threading.Lock()
+        # Retain slow decodes across a long slideshow in a bounded set of
+        # packed RGB frames. Never cache full-resolution originals.
+        self._slow_frames = OrderedDict()
+        self._slow_bytes = 0
+        self._slow_hits = 0
         self._cached_fit = lru_cache(maxsize=3)(self._load_fitted)
         self.last_fit_ms = None
+        self.last_decode = None
 
     def get_display_dimensions(self) -> tuple[int, int]:
         width, height = self.device_settings_service.get_resolution()
@@ -46,10 +53,35 @@ class DisplayService:
             raise RuntimeError("Failed to read the selected photo") from exc
 
     def _load_fitted(self, path, revision, dimensions, crop, fit_mode, background_mode, background_color):
+        key = (path, revision, dimensions, crop, fit_mode, background_mode, background_color)
+        packed = self._slow_frames.get(key)
+        if packed is not None:
+            self._slow_hits += 1
+            self._slow_frames.move_to_end(key)
+            return Image.frombytes("RGB", dimensions, packed)
         matte = background_color if background_mode == "solid" and background_color else "#ffffff"
         profile = dict(crop)
-        with load_for_display(path, dimensions, profile, matte) as image:
-            return self._apply_render_mode(image, dimensions, fit_mode, background_mode, background_color, profile)
+        started = monotonic()
+        with self.media_store.full_size_image, load_for_display(path, dimensions, profile, matte) as image:
+            decoded = monotonic()
+            result = self._apply_render_mode(image, dimensions, fit_mode, background_mode, background_color, profile)
+        self.last_decode = {"decode_ms": round((decoded - started) * 1000),
+                            "fit_ms": round((monotonic() - decoded) * 1000)}
+        budget = 16 * 1024 * 1024
+        if monotonic() - started >= 1.25 and 3 * result.width * result.height <= budget:
+            pixels = result.tobytes()
+            while self._slow_bytes + len(pixels) > budget:
+                self._slow_bytes -= len(self._slow_frames.popitem(last=False)[1])
+            self._slow_frames[key] = pixels
+            self._slow_bytes += len(pixels)
+        return result
+
+    def fit_item(self, item):
+        return self._fitted(item["asset_id"], item["fit_mode"], item["background_mode"], item["background_color"])
+
+    def preload(self, item):
+        settings = self.device_settings_service.get_settings()
+        self.display_manager.renderer.prepare(self.fit_item(item), settings)
 
     def simulate(self, settings, asset_id, fit_mode="cover", background_mode="blur", background_color=None):
         if not self.display_manager.can_simulate:
@@ -60,7 +92,10 @@ class DisplayService:
         return renderer.preview(frame, settings["orientation"], settings["inverted_image"])
 
     def cache_info(self):
-        return self._cached_fit.cache_info()._asdict()
+        return {
+            **self._cached_fit.cache_info()._asdict(),
+            "slow_hits": self._slow_hits, "slow_bytes": self._slow_bytes,
+        }
 
     def render_asset(self, asset_id: str, fit_mode="cover", background_mode="blur", background_color=None, *, force=False):
         started = monotonic()

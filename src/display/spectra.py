@@ -4,6 +4,7 @@ import os
 import threading
 from functools import lru_cache
 from pathlib import Path
+from time import monotonic
 
 from PIL import Image, ImageChops
 
@@ -94,6 +95,7 @@ class SpectraRenderer:
         # Packed RGB input and indexed output cost about 1.5 MiB per entry at 800 x 480.
         self._cached = lru_cache(maxsize=4)(self._render)
         self._lock = threading.Lock()
+        self.last_compute = None
 
     def prepare(self, fitted, settings):
         opts = settings["image_settings"]
@@ -115,10 +117,15 @@ class SpectraRenderer:
         return self._cached.cache_info()._asdict()
 
     def _render(self, size, pixels, orientation, inverted, mode, brightness, contrast, saturation, sharpness, ink):
+        start = monotonic()
         image = change_orientation(Image.frombytes("RGB", size, pixels), orientation, inverted)
         image = apply_image_enhancement(image, dict(brightness=brightness, contrast=contrast,
                                                     saturation=saturation, sharpness=sharpness))
-        return self.quantize(image, mode, ink)
+        enhanced = monotonic()
+        result = self.quantize(image, mode, ink)
+        self.last_compute = {"mode": mode, "rotate_enhance_ms": round((enhanced - start) * 1000),
+                             "quantize_ms": round((monotonic() - enhanced) * 1000)}
+        return result
 
     def quantize(self, image, mode, ink):
         # Preserve the native six-colour PNGs exported by the comparison tool.
