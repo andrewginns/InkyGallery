@@ -27,6 +27,13 @@ export async function disableMotion(page) {
 }
 
 export async function capture(page, outputDir, filename) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.all([...document.images].filter((img) => {
+      const rect = img.getBoundingClientRect();
+      return rect.top < window.innerHeight && rect.bottom > 0 && rect.width;
+    }).map((img) => img.decode()));
+  });
   await wait(150);
   await page.screenshot({
     path: fileURLToPath(new URL(filename, outputDir)),
@@ -199,14 +206,15 @@ export async function seedDocsState(page) {
       return items;
     };
 
-    const resetLibrary = async () => {
-      const existingAssets = await listAssets();
-      if (existingAssets.length > 0) {
-        await api('/api/assets/bulk-delete', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ asset_ids: existingAssets.map((asset) => asset.id) }),
-        });
+    // Never clear or drive a user's frame to generate documentation.
+    const ensureDisposableGallery = async () => {
+      if (!['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)) {
+        throw new Error('Use a disposable local Gallery for browser fixtures.');
+      }
+      const status = await api('/api/display/status');
+      const library = await api('/api/assets?limit=1');
+      if (status.hardware?.hardware_enabled !== false || library.items?.length !== 0) {
+        throw new Error('Start an empty Gallery with INKY_SKIP_HARDWARE=1 before seeding samples.');
       }
     };
 
@@ -258,7 +266,7 @@ export async function seedDocsState(page) {
       }
     };
 
-    await resetLibrary();
+    await ensureDisposableGallery();
 
     const createdAssets = [];
     for (const spec of specs) {

@@ -2,11 +2,13 @@ import type {
   Asset,
   CropProfile,
   DeviceSettings,
+  DevicePatch,
   DisplayStatus,
   PlaybackPayload,
   PlaybackSettings,
   QueueItem,
   QueueSortMode,
+  SelectionState,
 } from '@/data/types';
 
 export class ApiError extends Error {
@@ -64,39 +66,31 @@ export interface UploadOptions {
   autoAddToQueue?: boolean;
 }
 
-export interface AppBootstrap {
-  assets: Asset[];
-  queue: QueueItem[];
+export interface AppSnapshot {
+  catalog_revision: string;
   playback: PlaybackPayload;
-  deviceSettings: DeviceSettings;
-  displayStatus: DisplayStatus;
+  device_settings: DeviceSettings;
+  display_status: DisplayStatus;
 }
 
-export async function fetchBootstrap(): Promise<AppBootstrap> {
-  const [assets, queue, playback, deviceSettings, displayStatus] = await Promise.all([
-    listAssets(),
-    getQueue(),
-    getPlayback(),
-    getDeviceSettings(),
-    getDisplayStatus(),
-  ]);
-
-  return {
-    assets,
-    queue,
-    playback,
-    deviceSettings,
-    displayStatus,
-  };
+export function getSnapshot(signal: AbortSignal) {
+  return apiRequest<AppSnapshot>('/api/snapshot', { signal, cache: 'no-store' });
 }
 
-export async function listAssets(): Promise<Asset[]> {
+export function fittedImageUrl(item: QueueItem, asset: Asset) {
+  const version = [
+    item.fit_mode, item.background_mode, item.background_color, asset.crop_profile?.updated_at,
+  ].join('-');
+  return `/api/queue/items/${item.id}/fitted-image?v=${encodeURIComponent(version)}`;
+}
+
+export async function listAssets(signal?: AbortSignal): Promise<Asset[]> {
   const items: Asset[] = [];
   let cursor: number | null = 0;
 
   while (cursor !== null) {
     const query: string = cursor ? `?cursor=${cursor}` : '';
-    const data: { items: Asset[]; next_cursor: number | null } = await apiRequest(`/api/assets${query}`);
+    const data: { items: Asset[]; next_cursor: number | null } = await apiRequest(`/api/assets${query}`, { signal });
     items.push(...data.items);
     cursor = data.next_cursor;
   }
@@ -148,8 +142,8 @@ export function bulkDeleteAssets(assetIds: string[]) {
   });
 }
 
-export async function getQueue(): Promise<QueueItem[]> {
-  const data = await apiRequest<{ items: QueueItem[] }>('/api/queue');
+export async function getQueue(signal?: AbortSignal): Promise<QueueItem[]> {
+  const data = await apiRequest<{ items: QueueItem[] }>('/api/queue', { signal });
   return data.items;
 }
 
@@ -181,20 +175,23 @@ export function deleteQueueItem(queueItemId: string) {
   });
 }
 
-export async function reorderQueue(orderedQueueItemIds: string[]): Promise<QueueItem[]> {
-  const data = await apiRequest<{ items: QueueItem[] }>('/api/queue/reorder', {
+interface SavedOrder {
+  items: QueueItem[];
+  playback_settings: PlaybackSettings;
+}
+
+export function reorderQueue(orderedQueueItemIds: string[]) {
+  return apiRequest<SavedOrder>('/api/queue/reorder', {
     method: 'POST',
     body: JSON.stringify({ ordered_queue_item_ids: orderedQueueItemIds }),
   });
-  return data.items;
 }
 
-export async function sortQueue(sortMode: QueueSortMode): Promise<QueueItem[]> {
-  const data = await apiRequest<{ items: QueueItem[] }>('/api/queue/sort', {
+export function sortQueue(sortMode: QueueSortMode) {
+  return apiRequest<SavedOrder>('/api/queue/sort', {
     method: 'POST',
     body: JSON.stringify({ sort_mode: sortMode }),
   });
-  return data.items;
 }
 
 export function getPlayback() {
@@ -219,20 +216,43 @@ export function previewPlayback(payload: {
   });
 }
 
-export function applyPreview() {
-  return apiRequest('/api/playback/apply', { method: 'POST' });
+export interface Selection {
+  asset_id: string;
+  queue_item_id: string | null;
 }
 
-export function rerenderActivePlayback(force = false) {
-  return apiRequest('/api/playback/rerender-active', { method: 'POST', body: JSON.stringify({ force }) });
+export function selectionFor(state: SelectionState, target: 'active' | 'preview' | 'selected' = 'selected'): Selection {
+  const preview = target === 'preview' || (target === 'selected' && state.preview_asset_id);
+  const asset_id = preview ? state.preview_asset_id : state.active_asset_id;
+  const queue_item_id = preview ? state.preview_queue_item_id : state.active_queue_item_id;
+  if (!asset_id) throw new Error('Choose a photo in Now Playing first.');
+  return { asset_id, queue_item_id };
 }
 
-export async function simulatePanel(settings: DeviceSettings, signal: AbortSignal): Promise<Blob> {
+export function cancelPreview(state: SelectionState) {
+  return apiRequest('/api/playback/preview', {
+    method: 'DELETE', body: JSON.stringify({ expected: selectionFor(state, 'preview') }),
+  });
+}
+
+export function applyPreview(state: SelectionState) {
+  return apiRequest('/api/playback/apply', {
+    method: 'POST', body: JSON.stringify({ expected: selectionFor(state, 'preview') }),
+  });
+}
+
+export function rerenderActivePlayback(state: SelectionState, force = false) {
+  return apiRequest('/api/playback/rerender-active', {
+    method: 'POST', body: JSON.stringify({ force, expected: selectionFor(state, 'active') }),
+  });
+}
+
+export async function simulatePanel(settings: DeviceSettings, expected: Selection, signal: AbortSignal): Promise<Blob> {
   const { image_settings, inverted_image } = settings;
   const response = await fetch('/api/display/preview', {
     method: 'POST', signal,
     headers: { 'Content-Type': 'application/json', Accept: 'image/png' },
-    body: JSON.stringify({ image_settings, inverted_image }),
+    body: JSON.stringify({ image_settings, inverted_image, expected }),
   });
   if (!response.ok) {
     const data = await response.json().catch(() => null);
@@ -268,7 +288,7 @@ export function updateDeviceSettings(updates: Partial<DeviceSettings>) {
   });
 }
 
-export function updateAppSettings(deviceSettings: DeviceSettings, playbackSettings: PlaybackSettings) {
+export function updateAppSettings(deviceSettings: DevicePatch, playbackSettings: Partial<PlaybackSettings>) {
   return apiRequest<{
     device_settings: DeviceSettings;
     playback_settings: PlaybackSettings;

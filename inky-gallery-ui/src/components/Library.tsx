@@ -45,15 +45,16 @@ interface LibraryProps {
   assets: Asset[];
   deviceSettings: DeviceSettings;
   onApplyNow: (assetId: string) => void;
-  onAddToQueue: (assetIds: string[]) => void;
+  onAddToQueue: (assetIds: string[]) => Promise<boolean>;
   onUpload: (
     files: File[],
     options: { duplicatePolicy: 'reject' | 'reuse_existing' | 'keep_both'; autoAddToQueue: boolean }
-  ) => void;
+  ) => Promise<boolean>;
+  errorMessage: string | null;
   onToggleFavorite: (asset: Asset) => void;
   onSaveCaption: (asset: Asset, caption: string | null) => void;
   onSaveCrop: (asset: Asset, cropProfile: Asset['crop_profile']) => Promise<void>;
-  onDelete: (assetIds: string[]) => void;
+  onDelete: (assetIds: string[]) => Promise<boolean>;
   busy?: boolean;
 }
 
@@ -78,12 +79,13 @@ export default function Library({
   onSaveCaption,
   onSaveCrop,
   onDelete,
+  errorMessage,
   busy = false,
 }: LibraryProps) {
   type PendingUpload = {
     id: string;
     file: File;
-    previewUrl: string | null;
+    previewUrl: string;
   };
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -100,9 +102,18 @@ export default function Library({
   const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([]);
   const [brokenPreviewIds, setBrokenPreviewIds] = useState<Set<string>>(new Set());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const uploadSelectionRequestRef = useRef(0);
+  const previewUrls = useRef(new Set<string>());
+  const [uploadFailed, setUploadFailed] = useState(false);
+  const bytes = pendingUploads.reduce((total, item) => total + item.file.size, 0);
+  const tooLarge = pendingUploads.find((item) => item.file.size > 20 * 1024 * 1024);
+  const validation = tooLarge
+    ? `${tooLarge.file.name} exceeds 20 MiB. Remove it to continue.`
+    : bytes >= 64 * 1024 * 1024 ? 'Choose fewer photos. One batch must be under 64 MiB.' : null;
 
   const clearPendingUploads = () => {
+    for (const url of previewUrls.current) URL.revokeObjectURL(url);
+    previewUrls.current.clear();
+    setUploadFailed(false);
     setPendingUploads([]);
     setBrokenPreviewIds(new Set());
     if (fileInputRef.current) {
@@ -110,7 +121,10 @@ export default function Library({
     }
   };
 
-  useEffect(() => clearPendingUploads, []);
+  useEffect(() => {
+    const urls = previewUrls.current;
+    return () => { for (const url of urls) URL.revokeObjectURL(url); };
+  }, []);
 
   const filteredAssets = assets
     .filter((a) => {
@@ -149,7 +163,7 @@ export default function Library({
     setSelectionMode(false);
   };
 
-  const handleDelete = (assetIds: string[]) => {
+  const handleDelete = async (assetIds: string[]) => {
     if (assetIds.length === 0) {
       return;
     }
@@ -161,49 +175,36 @@ export default function Library({
     if (!confirmed) {
       return;
     }
-    onDelete(assetIds);
+    if (!await onDelete(assetIds)) return;
     if (detailAsset && assetIds.includes(detailAsset.id)) {
       setDetailId(null);
     }
     clearSelection();
   };
 
-  const readPreviewDataUrl = (file: File) =>
-    new Promise<string | null>((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
-      reader.onerror = () => resolve(null);
-      reader.onabort = () => resolve(null);
-      reader.readAsDataURL(file);
-    });
-
-  const handleChooseFiles = async (event: ChangeEvent<HTMLInputElement>) => {
+  const handleChooseFiles = (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files || []);
-    const requestId = uploadSelectionRequestRef.current + 1;
-    uploadSelectionRequestRef.current = requestId;
-    setBrokenPreviewIds(new Set());
-    const nextUploads = await Promise.all(
-      files.map(async (file) => ({
-        id: `${file.name}-${file.lastModified}-${file.size}`,
-        file,
-        previewUrl: await readPreviewDataUrl(file),
-      }))
-    );
-    if (uploadSelectionRequestRef.current !== requestId) {
-      return;
-    }
-    setPendingUploads(nextUploads);
+    if (!files.length) return;
+    clearPendingUploads();
+    setPendingUploads(files.map((file, index) => {
+      const previewUrl = URL.createObjectURL(file);
+      previewUrls.current.add(previewUrl);
+      return { id: String(index), file, previewUrl };
+    }));
   };
 
-  const handleSubmitUpload = () => {
-    if (pendingUploads.length === 0) {
+  const handleSubmitUpload = async () => {
+    if (!pendingUploads.length) {
       fileInputRef.current?.click();
       return;
     }
-    onUpload(
-      pendingUploads.map((item) => item.file),
-      { duplicatePolicy, autoAddToQueue }
-    );
+    if (validation || busy) return;
+    setUploadFailed(false);
+    const success = await onUpload(pendingUploads.map((item) => item.file), { duplicatePolicy, autoAddToQueue });
+    if (!success) {
+      setUploadFailed(true);
+      return;
+    }
     clearPendingUploads();
     setAutoAddToQueue(true);
     setDuplicatePolicy('reuse_existing');
@@ -211,18 +212,12 @@ export default function Library({
   };
 
   const removePendingUpload = (uploadId: string) => {
-    setPendingUploads((current) => {
-      const next = current.filter((item) => item.id !== uploadId);
-      if (next.length === 0 && fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
-      return next;
-    });
-    setBrokenPreviewIds((current) => {
-      const next = new Set(current);
-      next.delete(uploadId);
-      return next;
-    });
+    const upload = pendingUploads.find((entry) => entry.id === uploadId);
+    if (!upload || busy) return;
+    URL.revokeObjectURL(upload.previewUrl);
+    previewUrls.current.delete(upload.previewUrl);
+    setUploadFailed(false);
+    setPendingUploads((items) => items.filter((item) => item.id !== uploadId));
   };
 
   const detailPreviewAspectRatio = detailAsset ? getPreviewAspectRatio(deviceSettings) : 1;
@@ -236,7 +231,7 @@ export default function Library({
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <Input
-            placeholder="Search images..."
+            aria-label="Search images" placeholder="Search images…"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="pl-9 pr-9 h-10 bg-card border-border/60 rounded-xl text-sm"
@@ -244,7 +239,7 @@ export default function Library({
           />
           {searchQuery && (
             <button
-              onClick={() => setSearchQuery('')}
+              aria-label="Clear search" onClick={() => setSearchQuery('')}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
             >
               <X className="w-4 h-4" />
@@ -253,21 +248,23 @@ export default function Library({
         </div>
 
         {/* Toolbar */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <Button
             variant={showFavoritesOnly ? 'default' : 'outline'}
             size="sm"
-            className="h-8 text-xs px-3 rounded-lg gap-1.5"
+            className="size-10 shrink-0 rounded-xl p-0"
+            aria-pressed={showFavoritesOnly}
+            aria-label="Favorites only"
+            title="Favorites only"
             onClick={() => setShowFavoritesOnly(!showFavoritesOnly)}
             id="filter-favorites"
           >
             <Star className={`w-3.5 h-3.5 ${showFavoritesOnly ? 'fill-current' : ''}`} />
-            Favorites
           </Button>
 
           <Select value={sortMode} onValueChange={setSortMode}>
-            <SelectTrigger className="h-8 text-xs w-auto min-w-[130px] rounded-lg gap-1.5" id="sort-select">
-              <ArrowUpDown className="w-3.5 h-3.5 mr-1" />
+            <SelectTrigger aria-label="Sort library" className="h-10 min-w-0 flex-1 rounded-xl bg-card px-2 text-xs" id="sort-select">
+              <ArrowUpDown className="mr-1 hidden size-3.5 min-[370px]:block" />
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -278,14 +275,12 @@ export default function Library({
             </SelectContent>
           </Select>
 
-          <div className="flex-1" />
-
           {!selectionMode ? (
             <>
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-8 w-8 rounded-lg"
+                className="size-10 shrink-0 rounded-xl" aria-label="Select photos"
                 onClick={() => setSelectionMode(true)}
                 id="btn-select-mode"
               >
@@ -293,7 +288,7 @@ export default function Library({
               </Button>
               <Button
                 size="sm"
-                className="h-8 text-xs px-3 rounded-lg gap-1.5"
+                className="h-10 shrink-0 gap-1.5 rounded-xl px-2 text-xs min-[370px]:px-3"
                 onClick={() => setShowUploadDialog(true)}
                 id="btn-upload"
                 disabled={busy}
@@ -304,7 +299,7 @@ export default function Library({
             </>
           ) : (
             <>
-              <span className="text-xs text-muted-foreground">
+              <span className="text-xs text-muted-foreground" aria-live="polite">
                 {selectedIds.size} selected
               </span>
               <Button
@@ -326,10 +321,9 @@ export default function Library({
           <Button
             size="sm"
             variant="secondary"
-            className="h-7 text-xs gap-1 rounded-lg"
-            onClick={() => {
-              onAddToQueue(Array.from(selectedIds));
-              clearSelection();
+            className="h-10 text-xs gap-1 rounded-lg"
+            onClick={async () => {
+              if (await onAddToQueue(Array.from(selectedIds))) clearSelection();
             }}
             disabled={busy}
           >
@@ -340,7 +334,7 @@ export default function Library({
           <Button
             size="sm"
             variant="ghost"
-            className="h-7 text-xs gap-1 rounded-lg text-destructive hover:text-destructive"
+            className="h-10 text-xs gap-1 rounded-lg text-destructive hover:text-destructive"
             onClick={() => handleDelete(Array.from(selectedIds))}
             disabled={busy}
           >
@@ -358,7 +352,7 @@ export default function Library({
               <>
                 <Search className="w-10 h-10 text-muted-foreground/40 mb-3" />
                 <p className="text-sm font-medium text-muted-foreground">No images found</p>
-                <p className="text-xs text-muted-foreground/60 mt-1">
+                <p className="text-xs text-muted-foreground mt-1">
                   Try a different search or clear filters
                 </p>
               </>
@@ -368,7 +362,7 @@ export default function Library({
                 <p className="text-sm font-medium text-muted-foreground">
                   Your library is empty
                 </p>
-                <p className="text-xs text-muted-foreground/60 mt-1 mb-4">
+                <p className="text-xs text-muted-foreground mt-1 mb-4">
                   Upload some images to get started
                 </p>
                 <Button
@@ -409,6 +403,8 @@ export default function Library({
                       toggleSelect(asset.id);
                     }
                   }}
+                  aria-label={asset.filename_original}
+                  aria-pressed={selectionMode ? selectedIds.has(asset.id) : undefined}
                   id={`asset-${asset.id}`}
                 >
                   <img
@@ -458,7 +454,7 @@ export default function Library({
 
         {/* Result count */}
         {filteredAssets.length > 0 && (
-          <p className="text-center text-xs text-muted-foreground/60 mt-4 mb-2">
+          <p className="text-center text-xs text-muted-foreground mt-4 mb-2">
             {filteredAssets.length} image{filteredAssets.length !== 1 ? 's' : ''}
             {showFavoritesOnly ? ' (favorites)' : ''}
           </p>
@@ -467,7 +463,7 @@ export default function Library({
 
       {/* Asset Detail Dialog */}
       <Dialog open={!!detailAsset} onOpenChange={() => setDetailId(null)}>
-        <DialogContent className="max-w-sm mx-auto rounded-2xl p-0 overflow-hidden">
+        <DialogContent className="mx-auto grid-cols-1 max-h-[93dvh] w-[calc(100vw-1.25rem)] max-w-sm overflow-y-auto rounded-2xl p-0">
           {detailAsset && (
             <>
               {/* Image preview */}
@@ -495,7 +491,7 @@ export default function Library({
               <div className="p-4 space-y-4">
                 <DialogHeader className="space-y-1">
                   <div className="flex items-start justify-between gap-3">
-                    <DialogTitle className="text-base">
+                    <DialogTitle className="min-w-0 text-left text-base [overflow-wrap:anywhere]">
                       {detailAsset.filename_original}
                     </DialogTitle>
                     {detailAsset.crop_profile && (
@@ -505,7 +501,7 @@ export default function Library({
                     )}
                   </div>
                   {detailAsset.caption && (
-                    <p className="text-sm text-muted-foreground">{detailAsset.caption}</p>
+                    <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{detailAsset.caption}</p>
                   )}
                 </DialogHeader>
 
@@ -529,11 +525,12 @@ export default function Library({
                   </div>
                 </div>
 
+                {errorMessage && <p role="alert" className="text-sm text-destructive">{errorMessage}</p>}
                 {/* Actions */}
                 <div className="flex gap-2">
                   <Button
                     size="sm"
-                    className="flex-1 h-9 text-xs gap-1.5 rounded-lg"
+                    className="flex-1 h-10 text-xs gap-1 px-2 rounded-lg"
                     onClick={() => {
                       onApplyNow(detailAsset.id);
                       setDetailId(null);
@@ -547,7 +544,7 @@ export default function Library({
                   <Button
                     variant="secondary"
                     size="sm"
-                    className="flex-1 h-9 text-xs gap-1.5 rounded-lg"
+                    className="flex-1 h-10 text-xs gap-1 px-2 rounded-lg"
                     onClick={() => setShowCropEditor(true)}
                     disabled={busy}
                   >
@@ -559,10 +556,9 @@ export default function Library({
                   <Button
                     variant="secondary"
                     size="sm"
-                    className="flex-1 h-9 text-xs gap-1.5 rounded-lg"
-                    onClick={() => {
-                      onAddToQueue([detailAsset.id]);
-                      setDetailId(null);
+                    className="flex-1 h-10 text-xs gap-1 px-2 rounded-lg"
+                    onClick={async () => {
+                      if (await onAddToQueue([detailAsset.id])) setDetailId(null);
                     }}
                     id="detail-add-queue"
                     disabled={busy}
@@ -575,7 +571,7 @@ export default function Library({
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="flex-1 h-8 text-xs gap-1.5"
+                    className="flex-1 h-10 text-xs gap-1 px-1"
                     onClick={() => {
                       onToggleFavorite(detailAsset);
                     }}
@@ -587,7 +583,7 @@ export default function Library({
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="flex-1 h-8 text-xs gap-1.5"
+                    className="flex-1 h-10 text-xs gap-1 px-1"
                     onClick={() => {
                       const nextCaption = window.prompt(
                         `Caption for ${detailAsset.filename_original}`,
@@ -606,7 +602,8 @@ export default function Library({
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-8 text-xs gap-1.5 text-destructive hover:text-destructive"
+                    aria-label="Delete photo"
+                    className="size-10 shrink-0 px-1 text-destructive hover:text-destructive"
                     onClick={() => handleDelete([detailAsset.id])}
                     disabled={busy}
                   >
@@ -642,6 +639,7 @@ export default function Library({
       <Dialog
         open={showUploadDialog}
         onOpenChange={(open) => {
+          if (busy) return;
           setShowUploadDialog(open);
           if (!open) {
             clearPendingUploads();
@@ -650,15 +648,15 @@ export default function Library({
           }
         }}
       >
-        <DialogContent className="max-w-sm mx-auto rounded-2xl">
+        <DialogContent className="mx-auto grid-cols-1 max-h-[93dvh] w-[calc(100vw-1.25rem)] max-w-sm overflow-y-auto rounded-2xl p-4">
           <DialogHeader>
             <DialogTitle>Upload Images</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
-            {/* Drop zone */}
+            <div className="sr-only" role="status">{busy ? 'Uploading photos' : ''}</div>
             <button
               type="button"
-              className="w-full border-2 border-dashed border-border rounded-xl p-8 flex flex-col items-center gap-3 cursor-pointer hover:border-primary/50 hover:bg-accent/30 transition-colors"
+              className="w-full border-2 border-dashed border-border rounded-xl p-4 flex flex-col items-center gap-2 cursor-pointer hover:border-primary/50 hover:bg-accent/30 transition-colors"
               onClick={() => fileInputRef.current?.click()}
               disabled={busy}
             >
@@ -674,7 +672,7 @@ export default function Library({
                 <p className="text-xs text-muted-foreground mt-0.5">
                   {pendingUploads.length > 0
                     ? 'Tap again to replace this selection'
-                    : 'PNG, JPG, WEBP, HEIC up to 20MB each'}
+                    : '20 MiB per photo · 64 MiB per batch'}
                 </p>
               </div>
             </button>
@@ -691,23 +689,23 @@ export default function Library({
               <div className="space-y-2">
                 <div className="flex items-center justify-between px-1">
                   <p className="text-xs font-medium text-muted-foreground">
-                    Review before upload
+                    Review · {formatFileSize(bytes)}
                   </p>
-                  <p className="text-[11px] text-muted-foreground/70">
+                  <p className="text-[11px] text-muted-foreground">
                     {pendingUploads.length} selected
                   </p>
                 </div>
                 <div className="max-h-52 overflow-auto rounded-xl border border-border/60 bg-card p-2">
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-3 gap-2">
                     {pendingUploads.map((upload) => (
                       <div
                         key={upload.id}
-                        className="rounded-lg border border-border/50 bg-background/80 p-2"
+                        className="min-w-0 rounded-lg bg-background/80 p-1"
                       >
                         <div className="relative aspect-[3/4] overflow-hidden rounded-md bg-muted">
                           {upload.previewUrl && !brokenPreviewIds.has(upload.id) ? (
                             <img
-                              src={upload.previewUrl}
+                              src={upload.previewUrl} loading="lazy"
                               alt={upload.file.name}
                               className="h-full w-full object-cover"
                               draggable={false}
@@ -721,7 +719,7 @@ export default function Library({
                             />
                           ) : (
                             <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-muted/80 px-2 text-center">
-                              <ImageIcon className="h-6 w-6 text-muted-foreground/60" />
+                              <ImageIcon className="h-6 w-6 text-muted-foreground" />
                               <p className="line-clamp-2 text-[11px] font-medium text-muted-foreground">
                                 Preview unavailable
                               </p>
@@ -731,7 +729,7 @@ export default function Library({
                             type="button"
                             className="absolute right-1.5 top-1.5 rounded-full bg-black/60 p-1 text-white transition hover:bg-black/75"
                             onClick={() => removePendingUpload(upload.id)}
-                            aria-label={`Remove ${upload.file.name}`}
+                            disabled={busy} aria-label={`Remove ${upload.file.name}`}
                           >
                             <X className="h-3.5 w-3.5" />
                           </button>
@@ -756,14 +754,14 @@ export default function Library({
               <label className="text-xs font-medium text-muted-foreground mb-1.5 block">
                 If duplicates found
               </label>
-              <Select value={duplicatePolicy} onValueChange={(value) => setDuplicatePolicy(value as 'reject' | 'reuse_existing' | 'keep_both')}>
-                <SelectTrigger className="h-9 text-sm rounded-lg">
+              <Select disabled={busy} value={duplicatePolicy} onValueChange={(value) => setDuplicatePolicy(value as 'reject' | 'reuse_existing' | 'keep_both')}>
+                <SelectTrigger aria-label="If duplicates are found" className="h-10 rounded-lg text-sm">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="reuse_existing">Reuse existing</SelectItem>
                   <SelectItem value="keep_both">Keep both</SelectItem>
-                  <SelectItem value="reject">Skip duplicates</SelectItem>
+                  <SelectItem value="reject">Reject the batch</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -773,7 +771,7 @@ export default function Library({
               <input
                 type="checkbox"
                 className="w-4 h-4 rounded accent-primary"
-                checked={autoAddToQueue}
+                disabled={busy} checked={autoAddToQueue}
                 onChange={(event) => setAutoAddToQueue(event.target.checked)}
               />
               <div>
@@ -784,14 +782,19 @@ export default function Library({
               </div>
             </label>
 
+            {(validation || (uploadFailed && errorMessage)) && (
+              <p role="alert" className="break-words rounded-xl bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                {validation || errorMessage}
+              </p>
+            )}
             <Button
-              className="w-full h-10 rounded-xl gap-2"
+              className="w-full h-11 rounded-xl gap-2"
               id="btn-upload-submit"
               onClick={handleSubmitUpload}
-              disabled={busy}
+              disabled={busy || Boolean(validation)}
             >
               <Upload className="w-4 h-4" />
-              {pendingUploads.length > 0 ? `Upload ${pendingUploads.length} file${pendingUploads.length === 1 ? '' : 's'}` : 'Choose Files'}
+              {busy ? 'Uploading…' : pendingUploads.length > 0 ? `Upload ${pendingUploads.length} file${pendingUploads.length === 1 ? '' : 's'}` : 'Choose Files'}
             </Button>
           </div>
         </DialogContent>

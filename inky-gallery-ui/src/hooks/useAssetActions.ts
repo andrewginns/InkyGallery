@@ -1,18 +1,15 @@
-import type { Dispatch, SetStateAction } from 'react';
-import { deleteAssetCrop, listAssets, bulkDeleteAssets, updateAsset, updateAssetCrop, uploadAssets, getQueue, rerenderActivePlayback } from '@/lib/api';
+import { deleteAssetCrop, bulkDeleteAssets, updateAsset, updateAssetCrop, uploadAssets, rerenderActivePlayback } from '@/lib/api';
 import { getDefaultCropProfile, areCropProfilesEquivalent } from '@/lib/crop';
 import { extractErrorMessage } from '@/lib/error';
-import type { Asset, DeviceSettings, PlaybackState, QueueItem } from '@/data/types';
+import type { Asset, DeviceSettings, PlaybackState } from '@/data/types';
 
 interface UseAssetActionsOptions {
   deviceSettings: DeviceSettings;
   playbackState: PlaybackState;
   setActiveTab: (tab: 'now-playing' | 'library' | 'queue' | 'settings') => void;
-  setAssets: Dispatch<SetStateAction<Asset[]>>;
-  setQueue: Dispatch<SetStateAction<QueueItem[]>>;
   replaceAssetInState: (asset: Asset) => void;
   refreshPlaybackAndDisplay: () => Promise<void>;
-  runAction: (message: string, action: () => Promise<void>) => Promise<void>;
+  runAction: (message: string, action: () => Promise<void>) => Promise<boolean>;
   setErrorMessage: (message: string | null) => void;
   setIsRenderingToDevice: (value: boolean) => void;
   applyPreviewNow: () => Promise<void>;
@@ -22,8 +19,6 @@ export function useAssetActions({
   deviceSettings,
   playbackState,
   setActiveTab,
-  setAssets,
-  setQueue,
   replaceAssetInState,
   refreshPlaybackAndDisplay,
   runAction,
@@ -34,31 +29,13 @@ export function useAssetActions({
   const handleUpload = (files: File[], options: { duplicatePolicy: 'reject' | 'reuse_existing' | 'keep_both'; autoAddToQueue: boolean }) =>
     runAction('Uploading images…', async () => {
       await uploadAssets(files, options);
-      const [nextAssets, nextQueue] = await Promise.all([listAssets(), getQueue()]);
-      setAssets(nextAssets);
-      setQueue(nextQueue);
       await refreshPlaybackAndDisplay();
     });
 
   const handleToggleFavorite = (asset: Asset) =>
     runAction('Updating asset…', async () => {
       const updated = await updateAsset(asset.id, { favorite: !asset.favorite });
-      setAssets((current) => current.map((item) => (item.id === updated.id ? updated : item)));
-      setQueue((current) =>
-        current.map((item) =>
-          item.asset_id === updated.id
-            ? {
-                ...item,
-                asset: {
-                  ...item.asset,
-                  filename_original: updated.filename_original,
-                  thumbnail_url: updated.thumbnail_url,
-                  original_url: updated.original_url,
-                },
-              }
-            : item
-        )
-      );
+      replaceAssetInState(updated);
     });
 
   const handleSaveCaption = (asset: Asset, caption: string | null) =>
@@ -89,6 +66,9 @@ export function useAssetActions({
   };
 
   const handleSaveAssetCropAndApply = async (asset: Asset, cropProfile: Asset['crop_profile']) => {
+    if (asset.id !== (playbackState.preview_asset_id ?? playbackState.active_asset_id)) {
+      throw new Error('The selection changed. Save this crop or close the editor to choose another photo.');
+    }
     await handleSaveAssetCrop(asset, cropProfile);
     if (playbackState.preview_asset_id) {
       await applyPreviewNow();
@@ -99,7 +79,7 @@ export function useAssetActions({
     setErrorMessage(null);
     setIsRenderingToDevice(true);
     try {
-      await rerenderActivePlayback();
+      await rerenderActivePlayback(playbackState);
       await refreshPlaybackAndDisplay();
     } catch (error) {
       setErrorMessage(extractErrorMessage(error));
@@ -112,9 +92,6 @@ export function useAssetActions({
   const handleDeleteAssets = (assetIds: string[]) =>
     runAction('Deleting images…', async () => {
       await bulkDeleteAssets(assetIds);
-      const [nextAssets, nextQueue] = await Promise.all([listAssets(), getQueue()]);
-      setAssets(nextAssets);
-      setQueue(nextQueue);
       await refreshPlaybackAndDisplay();
     });
 

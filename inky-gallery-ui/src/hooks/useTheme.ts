@@ -27,7 +27,11 @@ export function useTheme() {
     const syncTheme = (systemTheme: ResolvedTheme) => {
       const resolved = resolveThemePreference(themePreference, systemTheme);
       document.documentElement.dataset.themePreference = themePreference;
-      window.localStorage.setItem(THEME_STORAGE_KEY, themePreference);
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, themePreference);
+      } catch {
+        // Private browsing can still use the theme for this visit.
+      }
       applyResolvedTheme(resolved);
       setResolvedTheme(resolved);
     };

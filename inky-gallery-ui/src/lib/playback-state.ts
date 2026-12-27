@@ -26,6 +26,7 @@ export function normalizePlaybackState(
 
   return {
     ...state,
+    observed_at_ms: performance.now(),
     current_image_url: currentImageUrl,
     last_rendered_url: currentImageUrl,
   };
@@ -62,6 +63,7 @@ export function buildOptimisticApplyState(
     preview_asset_id: null,
     display_started_at: now.toISOString(),
     display_expires_at: new Date(now.getTime() + timeoutSeconds * 1000).toISOString(),
+    observed_at_ms: performance.now(),
     time_remaining_seconds: timeoutSeconds,
   };
 }

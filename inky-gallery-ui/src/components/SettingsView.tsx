@@ -29,23 +29,17 @@ import {
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import InkPreview from '@/components/InkPreview';
-import type { DeviceSettings, DisplayStatus, DitherMode, PlaybackSettings } from '@/data/types';
+import type { DevicePatch, DeviceSettings, DisplayStatus, DitherMode, PlaybackSettings } from '@/data/types';
 import type { ResolvedTheme, ThemePreference } from '@/lib/theme';
 
-const modes: Record<DitherMode, { label: string; help: string }> = {
-  photo: { label: 'Photo · Paper white', help: 'Preserves light skin tones and pale skies. Start at brightness 1.00.' },
-  fine: { label: 'Fine photo · Burkes + DBS', help: 'Refines the ink pattern for viewing at a distance. The first render takes several seconds.' },
-  atkinson: { label: 'Atkinson', help: 'More contrast at edges. Some highlights and shadows may lose detail.' },
-  graphics: { label: 'Graphics · Neutral text', help: 'Uses pure ink colours to keep grey type and lines free of coloured speckles.' },
-  classic: { label: 'Classic · Floyd–Steinberg', help: 'Original Gallery rendering. For a darker photo, try brightness 0.85.' },
-};
+import { modes } from '@/lib/inks';
 
 interface SettingsProps {
   displayStatus: DisplayStatus | null;
   onRefresh: () => void;
   deviceSettings: DeviceSettings;
   playbackSettings: PlaybackSettings;
-  onSave: (deviceSettings: DeviceSettings, playbackSettings: PlaybackSettings, onSaved: () => void) => void;
+  onSave: (deviceSettings: DevicePatch, playbackSettings: Partial<PlaybackSettings>, onSaved: () => void) => void;
   themePreference: ThemePreference;
   resolvedTheme: ResolvedTheme;
   onThemePreferenceChange: (themePreference: ThemePreference) => void;
@@ -63,37 +57,44 @@ export default function Settings({
   onThemePreferenceChange,
   saving = false,
 }: SettingsProps) {
-  const [draftDevice, setDevice] = useState<DeviceSettings | null>(null);
-  const [draftPlayback, setPlayback] = useState<PlaybackSettings | null>(null);
-  const localDevice = draftDevice ?? deviceSettings;
-  const localPlayback = draftPlayback ?? playbackSettings;
-  const hasChanges = Boolean(draftDevice || draftPlayback);
+  // Track edited fields only. Polls can update unrelated settings on this
+  // screen, and saving a slider never reverts another phone's playback edit.
+  const [draftDevice, setDevice] = useState<DevicePatch>({});
+  const [draftPlayback, setPlayback] = useState<Partial<PlaybackSettings>>({});
+  const localDevice = {
+    ...deviceSettings, ...draftDevice,
+    image_settings: { ...deviceSettings.image_settings, ...draftDevice.image_settings },
+  };
+  const localPlayback = { ...playbackSettings, ...draftPlayback };
+  const hasChanges =
+    JSON.stringify(localDevice) !== JSON.stringify(deviceSettings) ||
+    JSON.stringify(localPlayback) !== JSON.stringify(playbackSettings);
   const hardware = displayStatus?.hardware;
   const mode = localDevice.image_settings.dither_mode ?? 'classic';
+  const duration = localPlayback.default_timeout_seconds;
   const hasSelection = Boolean(displayStatus?.active_asset_id || displayStatus?.preview_asset_id);
 
   const updateDevice = (patch: Partial<DeviceSettings>) => {
-    setDevice((prev) => ({ ...(prev ?? deviceSettings), ...patch }));
+    setDevice((prev) => ({ ...prev, ...patch }));
   };
 
   const updateImageSetting = <K extends keyof DeviceSettings['image_settings']>(
     key: K, value: DeviceSettings['image_settings'][K]
   ) => {
-    setDevice((prev) => {
-      const base = prev ?? deviceSettings;
-      return { ...base, image_settings: { ...base.image_settings, [key]: value } };
-    });
+    setDevice((prev) => ({
+      ...prev, image_settings: { ...prev.image_settings, [key]: value },
+    }));
   };
 
   const updatePlayback = (patch: Partial<PlaybackSettings>) =>
-    setPlayback((prev) => ({ ...(prev ?? playbackSettings), ...patch }));
+    setPlayback((prev) => ({ ...prev, ...patch }));
 
   const handleReset = () => {
-    setDevice(null);
-    setPlayback(null);
+    setDevice({});
+    setPlayback({});
   };
 
-  const handleSave = () => onSave(localDevice, localPlayback, handleReset);
+  const handleSave = () => onSave(draftDevice, draftPlayback, handleReset);
 
   const defaults = {
     brightness: 1.0,
@@ -110,7 +111,7 @@ export default function Settings({
 
   return (
     <div className="flex flex-col h-full">
-      <div className="flex-1 overflow-auto px-4 pt-3 pb-40">
+      <div className="min-h-0 flex-1 overflow-auto px-4 pt-3 pb-4">
         {/* Playback Settings */}
         <section className="mb-6">
           <div className="flex items-center gap-2 mb-3">
@@ -127,10 +128,10 @@ export default function Settings({
                   Default timeout
                 </Label>
                 <span className="text-sm text-mono font-medium">
-                  {Math.floor(localPlayback.default_timeout_seconds / 60)}m
+                  {[duration >= 60 && `${Math.floor(duration / 60)}m`, duration % 60 > 0 && `${duration % 60}s`].filter(Boolean).join(' ')}
                 </span>
               </div>
-              <Slider
+              <Slider aria-label="Default timeout in seconds"
                 value={[localPlayback.default_timeout_seconds]}
                 min={10}
                 max={3600}
@@ -147,7 +148,7 @@ export default function Settings({
 
             {/* Loop */}
             <div className="flex items-center justify-between">
-              <Label className="text-sm flex items-center gap-2 cursor-pointer">
+              <Label htmlFor="toggle-loop" className="flex min-h-7 cursor-pointer items-center gap-2 text-sm">
                 <RotateCw className="w-3.5 h-3.5 text-muted-foreground" />
                 Loop playback
               </Label>
@@ -160,7 +161,7 @@ export default function Settings({
 
             {/* Shuffle */}
             <div className="flex items-center justify-between">
-              <Label className="text-sm flex items-center gap-2 cursor-pointer">
+              <Label htmlFor="toggle-shuffle" className="flex min-h-7 cursor-pointer items-center gap-2 text-sm">
                 <Activity className="w-3.5 h-3.5 text-muted-foreground" />
                 Shuffle
               </Label>
@@ -174,12 +175,12 @@ export default function Settings({
             {/* Auto-advance */}
             <div className="flex items-center justify-between">
               <div>
-                <Label className="text-sm flex items-center gap-2 cursor-pointer">
+                <Label htmlFor="toggle-auto-advance" className="flex min-h-7 cursor-pointer items-center gap-2 text-sm">
                   <RotateCcw className="w-3.5 h-3.5 text-muted-foreground" />
                   Auto-advance
                 </Label>
                 <p className="text-xs text-muted-foreground ml-5.5 mt-0.5">
-                  Automatically show next image when timeout expires
+                  Show the next photo when the timer ends.
                 </p>
               </div>
               <Switch
@@ -201,7 +202,7 @@ export default function Settings({
           <div className="space-y-4 bg-card rounded-xl p-4">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <Label className="text-sm flex items-center gap-2">
+                <Label htmlFor="select-theme" className="text-sm flex items-center gap-2">
                   <Palette className="w-3.5 h-3.5 text-muted-foreground" />
                   Theme
                 </Label>
@@ -215,7 +216,7 @@ export default function Settings({
                   onThemePreferenceChange(value as ThemePreference)
                 }
               >
-                <SelectTrigger className="h-8 w-28 text-sm rounded-lg" id="select-theme">
+                <SelectTrigger className="h-10 w-28 text-sm rounded-lg" id="select-theme">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -254,19 +255,32 @@ export default function Settings({
               </Badge>
             </div>
 
-            {hardware?.driver_version && (
+            {hardware && (hardware.driver_version || !hardware.hardware_enabled) && (
               <div className="rounded-lg bg-muted/60 px-3 py-2.5 space-y-1 text-xs text-muted-foreground">
                 <div className="flex justify-between items-center gap-2">
                   <span className="font-medium text-foreground">
                     {hardware.dither_modes?.length ? 'Spectra 6 · 7.3″' : 'Inky display'}
                   </span>
-                  <span>Inky {hardware.driver_version}</span>
+                  <span>{hardware.hardware_enabled ? `Inky ${hardware.driver_version}` : 'Simulator'}</span>
                 </div>
                 {hardware.pi_model && <div>{hardware.pi_model}</div>}
-                {hardware.app_revision && <div>Gallery {hardware.app_revision.slice(0, 7)}</div>}
+                {hardware.hardware_enabled && hardware.app_revision && <div>Gallery {hardware.app_revision.slice(0, 7)}</div>}
+                {displayStatus?.buttons?.state === 'ready' && (
+                  <details className="pt-1">
+                    <summary className="cursor-pointer py-1 font-medium text-foreground">Frame buttons</summary>
+                    <dl className="mt-1 grid grid-cols-2 gap-2">
+                      {Object.entries(displayStatus.buttons.actions).map(([key, action]) => (
+                        <div key={key} className="flex items-center gap-1.5">
+                          <dt className="rounded border border-border bg-card px-1.5 py-0.5 font-bold text-foreground">{key}</dt>
+                          <dd className="capitalize">{action}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </details>
+                )}
                 {hardware.refresh_speed && (
                   <div>
-                    {hardware.refreshing ? 'Refreshing…' : hardware.refresh_speed.toLowerCase() + ' refresh'}
+                    {hardware.refreshing ? 'Refreshing…' : hardware.refresh_speed + ' refresh'}
                     {hardware.last_refresh_ms != null && ' · last ' + (hardware.last_refresh_ms / 1000).toFixed(1) + ' s'}
                     {Boolean(hardware.skipped) && ' · ' + hardware.skipped + ' skipped'}
                   </div>
@@ -287,7 +301,7 @@ export default function Settings({
 
             {/* Invert */}
             <div className="flex items-center justify-between">
-              <Label className="text-sm flex items-center gap-2 cursor-pointer">
+              <Label htmlFor="toggle-invert" className="flex min-h-7 cursor-pointer items-center gap-2 text-sm">
                 <FlipVertical className="w-3.5 h-3.5 text-muted-foreground" />
                 Invert image
               </Label>
@@ -302,7 +316,7 @@ export default function Settings({
 
             {/* Timezone */}
             <div className="flex items-center justify-between">
-              <Label className="text-sm flex items-center gap-2">
+              <Label htmlFor="select-timezone" className="text-sm flex items-center gap-2">
                 <Globe className="w-3.5 h-3.5 text-muted-foreground" />
                 Timezone
               </Label>
@@ -310,7 +324,7 @@ export default function Settings({
                 value={localDevice.timezone}
                 onValueChange={(v: string) => updateDevice({ timezone: v })}
               >
-                <SelectTrigger className="h-8 w-48 text-sm rounded-lg" id="select-timezone">
+                <SelectTrigger className="h-10 w-44 max-w-[58%] text-xs rounded-lg" id="select-timezone">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -328,7 +342,7 @@ export default function Settings({
 
             {/* Time format */}
             <div className="flex items-center justify-between">
-              <Label className="text-sm flex items-center gap-2">
+              <Label htmlFor="select-time-format" className="text-sm flex items-center gap-2">
                 <Clock className="w-3.5 h-3.5 text-muted-foreground" />
                 Time format
               </Label>
@@ -336,7 +350,7 @@ export default function Settings({
                 value={localDevice.time_format}
                 onValueChange={(v: string) => updateDevice({ time_format: v as '12h' | '24h' })}
               >
-                <SelectTrigger className="h-8 w-24 text-sm rounded-lg" id="select-time-format">
+                <SelectTrigger className="h-10 w-24 text-sm rounded-lg" id="select-time-format">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -348,7 +362,7 @@ export default function Settings({
 
             {/* Log stats */}
             <div className="flex items-center justify-between">
-              <Label className="text-sm flex items-center gap-2 cursor-pointer">
+              <Label htmlFor="toggle-log-stats" className="flex min-h-7 cursor-pointer items-center gap-2 text-sm">
                 <Activity className="w-3.5 h-3.5 text-muted-foreground" />
                 Log system stats
               </Label>
@@ -389,7 +403,8 @@ export default function Settings({
                   </SelectContent>
                 </Select>
                 <p className="text-xs leading-relaxed text-muted-foreground">{modes[mode]?.help}</p>
-                <InkPreview settings={localDevice} disabled={!hasSelection || saving} />
+                <InkPreview settings={localDevice} selection={displayStatus} modes={hardware?.dither_modes ?? []}
+                  disabled={!hasSelection || saving} />
                 {!hasSelection && <p className="text-xs text-muted-foreground">Select a photo first to preview it.</p>}
                 <Separator />
               </div>
@@ -479,7 +494,7 @@ export default function Settings({
 
       {/* Sticky save bar */}
       {hasChanges && (
-        <div className="fixed bottom-16 left-0 right-0 px-4 py-3 bg-background/90 backdrop-blur-lg border-t border-border animate-slide-up">
+        <div className="shrink-0 border-t border-border bg-background px-4 py-3">
           <div className="flex gap-2 max-w-lg mx-auto">
             <Button
               variant="outline"
@@ -544,7 +559,7 @@ function EnhancementSlider({
           {!isDefault && (
             <button
               onClick={() => onChange(defaultValue)}
-              className="text-[10px] text-primary hover:text-primary/80 underline"
+              aria-label={`Reset ${label}`} className="min-h-7 text-xs text-primary underline"
             >
               Reset
             </button>
@@ -554,7 +569,7 @@ function EnhancementSlider({
       {hint && (
         <p className="text-[11px] text-muted-foreground ml-5.5">{hint}</p>
       )}
-      <Slider
+      <Slider aria-label={label} aria-valuetext={value.toFixed(2)}
         value={[value]}
         min={min}
         max={max}

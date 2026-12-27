@@ -84,6 +84,7 @@ await disableMotion(page);
 
 await seedDocsState(page);
 await page.reload({ waitUntil: 'networkidle' });
+await disableMotion(page);
 await page.waitForSelector('#bottom-nav');
 
 await capture(page, outputDir, 'now-playing.png');

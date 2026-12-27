@@ -7,9 +7,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Separator } from '@/components/ui/separator';
-import { Clock, Crop, Eye, FileText, Pause, Play, Repeat, Send, Shuffle } from 'lucide-react';
-import type { Asset, DeviceSettings, PlaybackSettings, PlaybackState, QueueItem } from '@/data/types';
+import { fittedImageUrl } from '@/lib/api';
+import { Clock, Crop, Eye, FileText, Pause, Play, Repeat, Send, Shuffle, SkipBack, SkipForward, ImageIcon, LoaderCircle, Maximize2 } from 'lucide-react';
+import type { Asset, DeviceSettings, DitherMode, PlaybackSettings, PlaybackState, QueueItem } from '@/data/types';
 import CropEditorDialog from '@/components/CropEditorDialog';
 import InkPreview from '@/components/InkPreview';
 import {
@@ -20,29 +20,23 @@ import {
 import { derivePlaybackView } from '@/lib/playback-view';
 
 interface NowPlayingProps {
-  canSimulate: boolean;
+  availableModes?: DitherMode[];
   playbackState: PlaybackState;
   playbackSettings: PlaybackSettings;
   deviceSettings: DeviceSettings;
   queue: QueueItem[];
   assets: Asset[];
   isRendering?: boolean;
+  busy: boolean;
+  onStart: () => void;
+  onPrevious: () => void;
   onPause: () => void;
   onResume: () => void;
   onApply: () => void;
+  onCancelPreview: () => void;
   onPreviewQueueItem: (queueItemId: string) => void;
   onSaveCrop: (asset: Asset, cropProfile: Asset['crop_profile']) => Promise<void>;
   onSaveCropAndApply: (asset: Asset, cropProfile: Asset['crop_profile']) => Promise<void>;
-}
-
-function formatTimeAgo(iso: string | null): string {
-  if (!iso) return '—';
-  const diff = Date.now() - new Date(iso).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'Just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  return `${hrs}h ${mins % 60}m ago`;
 }
 
 function formatTimeout(seconds: number): string {
@@ -64,47 +58,69 @@ function formatDate(iso: string | undefined): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
+// Show an existing thumbnail on the first paint. The fitted image is made from
+// the same portrait, crop and matte as the panel, before enhancement and dithering.
+function FittedPhoto({ asset, url, device, item }: {
+  asset: Asset; url: string; device: DeviceSettings; item: QueueItem | null;
+}) {
+  const [status, setStatus] = useState<'loading' | 'ok' | 'failed'>('loading');
+  const crop = item?.fit_mode !== 'contain' ? getEffectiveCropProfile(asset, device) : null;
+  return (
+    <span className="relative block h-full max-w-full overflow-hidden rounded-lg shadow-xl"
+      style={{ aspectRatio: getPreviewAspectRatio(device) }} aria-busy={status === 'loading'}>
+      {status !== 'ok' && (
+        <img src={asset.thumbnail_url_md || asset.thumbnail_url || asset.original_url} alt=""
+          className={crop ? 'absolute max-w-none' : 'absolute inset-0 size-full object-contain'}
+          style={crop ? cropProfileToImageStyle(crop) : undefined} />
+      )}
+      <img src={url} alt={asset.filename_original} draggable={false}
+        className={`relative size-full object-contain transition-opacity ${status === 'ok' ? 'opacity-100' : 'opacity-0'}`}
+        onLoad={() => setStatus('ok')} onError={() => setStatus('failed')} />
+      {status !== 'ok' && (
+        <span className="absolute inset-x-0 bottom-0 bg-black/80 py-1.5 text-center text-[11px] text-white">
+          {status === 'loading' ? 'Fitting photo…' : 'Thumbnail only'}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export default function NowPlaying({
-  canSimulate,
+  availableModes,
   playbackState,
   playbackSettings,
   deviceSettings,
   queue,
   assets,
   isRendering = false,
+  busy,
+  onStart,
+  onPrevious,
   onPause,
   onResume,
   onApply,
   onPreviewQueueItem,
+  onCancelPreview,
   onSaveCrop,
   onSaveCropAndApply,
 }: NowPlayingProps) {
-  const [loadedUrls, setLoadedUrls] = useState(() => new Set<string>());
   const [showDetail, setShowDetail] = useState(false);
   const [showCropEditor, setShowCropEditor] = useState(false);
   const filmStripRef = useRef<HTMLDivElement | null>(null);
   const queueItemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const hasPositionedFilmStripRef = useRef(false);
-  const [clock, setClock] = useState(() => Date.now());
+  const [clock, setClock] = useState(() => performance.now());
 
   const {
     activeAsset,
-    previewAsset,
     displayedAsset,
     liveQueueItem,
     selectedQueueItem,
   } = derivePlaybackView(playbackState, queue, assets);
-  const displayedUrl =
-    previewAsset?.original_url ||
-    activeAsset?.original_url ||
-    playbackState.current_image_url ||
-    playbackState.last_rendered_url;
+  const displayedUrl = displayedAsset && selectedQueueItem
+    ? fittedImageUrl(selectedQueueItem, displayedAsset)
+    : displayedAsset?.thumbnail_url_md || displayedAsset?.original_url || playbackState.current_image_url || '';
   const selectedFitMode = selectedQueueItem?.fit_mode ?? 'cover';
-  const previewAspectRatio = getPreviewAspectRatio(deviceSettings);
-  const displayedCrop =
-    displayedAsset && selectedFitMode === 'cover'
-      ? getEffectiveCropProfile(displayedAsset, deviceSettings)
-      : null;
 
   const hasDisplayableImage = Boolean(playbackState.active_asset_id || playbackState.preview_asset_id);
   const effectiveMode: PlaybackState['mode'] = isRendering
@@ -120,13 +136,14 @@ export default function NowPlaying({
     selectedQueueItem?.timeout_seconds_override ?? playbackSettings.default_timeout_seconds;
 
   const expires = isPaused ? null : playbackState.display_expires_at;
-  const timeRemaining = expires
-    ? Math.max(0, Math.ceil((new Date(expires).getTime() - clock) / 1000))
-    : playbackState.time_remaining_seconds ?? effectiveTimeout;
+  // Anchor the countdown to the Pi even if the phone clock is inaccurate.
+  const elapsed = Math.max(0, Math.floor((clock - (playbackState.observed_at_ms ?? clock)) / 1000));
+  const remaining = playbackState.time_remaining_seconds ?? effectiveTimeout;
+  const timeRemaining = expires ? Math.max(0, remaining - elapsed) : remaining;
 
   useEffect(() => {
     if (!expires) return;
-    const tick = () => setClock(Date.now());
+    const tick = () => setClock(performance.now());
     const frame = window.requestAnimationFrame(tick);
     const interval = window.setInterval(tick, 1000);
     return () => {
@@ -134,12 +151,6 @@ export default function NowPlaying({
       window.clearInterval(interval);
     };
   }, [expires]);
-
-  const imageLoaded = Boolean(displayedUrl && loadedUrls.has(displayedUrl));
-  const markLoaded = () => {
-    if (!displayedUrl || imageLoaded) return;
-    setLoadedUrls((current) => new Set(current).add(displayedUrl));
-  };
 
   useEffect(() => {
     const focusedQueueItemId = selectedQueueItem?.id ?? liveQueueItem?.id;
@@ -184,313 +195,115 @@ export default function NowPlaying({
     return () => window.cancelAnimationFrame(frame);
   }, [liveQueueItem?.id, queue.length, selectedQueueItem?.id]);
 
-  const modeLabel: Record<PlaybackState['mode'], string> = {
-    idle: 'Idle',
-    preview: 'Previewing',
-    displaying: 'Live',
-    paused: 'Paused',
-  };
-
-  const modeColor: Record<PlaybackState['mode'], string> = {
-    idle: 'bg-muted text-muted-foreground',
-    preview:
-      'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30',
-    displaying:
-      'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30',
-    paused:
-      'bg-orange-500/15 text-orange-600 dark:text-orange-400 border border-orange-500/30',
-  };
-  const statusLabel = modeLabel[effectiveMode];
-  const statusClass = modeColor[effectiveMode];
-  const shouldKeepPreviewImageVisible = imageLoaded || loadedUrls.size > 0;
+  const modeLabel = isPreview ? 'Preview — not yet live' : isPaused ? 'Paused' : 'Live';
+  const enabled = queue.filter((item) => item.enabled);
+  const nextItem = enabled.find((item) => item.position > (liveQueueItem?.position ?? -1))
+    ?? (playbackSettings.loop_enabled ? enabled[0] : null);
+  const showUpcoming = !isPreview && !isIdle && !isPaused && playbackSettings.auto_advance_enabled;
+  const slideInfo = !playbackSettings.auto_advance_enabled ? 'Auto-advance off' :
+    isPaused || !expires ? 'Paused' : timeRemaining > 0 ? formatTimeout(timeRemaining) + ' left' : 'Changing photo…';
 
   return (
-    <div className="flex flex-col h-full">
-      <div className="relative mx-4 mt-3 mb-2 rounded-xl overflow-hidden bg-black/90 shadow-lg shadow-black/20">
-        <div
-          className={`relative w-full ${isIdle ? '' : 'cursor-zoom-in'}`}
-          style={{ paddingBottom: '60%' }}
-          onClick={() => {
-            if (!isIdle) {
-              setShowDetail(true);
-            }
-          }}
-        >
-          {isIdle ? (
-            <div className="absolute inset-0 flex flex-col items-center justify-center text-white/40 gap-2">
-              <div className="w-12 h-12 rounded-full border-2 border-white/20 flex items-center justify-center">
-                <Play className="w-5 h-5 ml-0.5" />
-              </div>
-              <span className="text-sm font-medium">No image displayed</span>
-              <span className="text-xs text-white/25">
-                Add images to the queue to get started
-              </span>
-            </div>
-          ) : (
-            <>
-              {!imageLoaded && (
-                <div className="absolute inset-0 pointer-events-none overflow-hidden rounded-xl">
-                  <div className="absolute inset-0 bg-black/55" />
-                  <div className="absolute inset-0 animate-preview-glow bg-preview-loader opacity-90" />
-                  <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/45 to-transparent" />
-                  <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
-                    <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-black/50 px-3 py-1.5 text-xs font-medium text-white/75 shadow-lg shadow-black/30 backdrop-blur-md">
-                      <span className="h-2 w-2 rounded-full bg-primary/80 animate-preview-loader-dot" />
-                      Loading preview…
-                    </div>
-                  </div>
-                </div>
-              )}
-              <div className="absolute inset-0 flex items-center justify-center p-4">
-                <div
-                  className="relative h-full max-w-full overflow-hidden rounded-lg"
-                  style={{ aspectRatio: `${previewAspectRatio}` }}
-                >
-                  <img
-                    src={displayedUrl || ''}
-                    alt={displayedAsset?.filename_original || 'Display'}
-                    className={`absolute transition-opacity duration-500 ${
-                      isRendering ? 'animate-rendering-image' : ''
-                    } ${displayedCrop ? 'max-w-none select-none' : 'inset-0 h-full w-full object-contain'} ${
-                      shouldKeepPreviewImageVisible ? 'opacity-100' : 'opacity-0'
-                    }`}
-                    style={displayedCrop ? cropProfileToImageStyle(displayedCrop) : undefined}
-                    onLoad={markLoaded}
-                    onError={markLoaded}
-                  />
-                </div>
-              </div>
-              {isRendering && imageLoaded && (
-                <div className="absolute inset-0 animate-rendering-overlay pointer-events-none">
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent px-3 py-4">
-                    <div className="inline-flex items-center gap-2 rounded-full bg-black/45 px-3 py-1.5 text-xs font-medium text-white/90 backdrop-blur-md">
-                      <span className="h-2 w-2 rounded-full bg-primary animate-live-pulse" />
-                      Rendering to device…
-                    </div>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
-          {!isRendering && (
-            <div className="absolute top-3 left-3 flex items-center gap-2">
-              <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium backdrop-blur-md ${statusClass}`}
-              >
-                {effectiveMode === 'displaying' && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-live-pulse" />
-                )}
-                {statusLabel}
-              </span>
-            </div>
-          )}
-
-          {isPreview && (
-            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-amber-950/80 to-transparent p-3 pt-8">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Eye className="w-4 h-4 text-amber-400" />
-                  <span className="text-sm font-medium text-amber-100">
-                    Preview — not yet live
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  {selectedFitMode === 'cover' && (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setShowCropEditor(true);
-                      }}
-                      className="text-xs h-7 px-3"
-                    >
-                      <Crop className="w-3 h-3 mr-1" />
-                      Edit crop
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onApply();
-                    }}
-                    className="bg-amber-500 hover:bg-amber-400 text-black font-semibold text-xs h-7 px-3"
-                  >
-                    <Send className="w-3 h-3 mr-1" />
-                    Apply
-                  </Button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {!isPreview && !isIdle && !isRendering && selectedFitMode === 'cover' && (
-            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 via-black/15 to-transparent p-3 pt-8">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  {displayedAsset?.crop_profile && (
-                    <Badge
-                      variant="secondary"
-                      className="border-white/10 bg-black/45 text-[10px] text-white/85 backdrop-blur-md"
-                    >
-                      Saved crop
-                    </Badge>
-                  )}
-                </div>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setShowCropEditor(true);
-                  }}
-                  className="h-7 px-3 text-xs"
-                >
-                  <Crop className="mr-1 h-3 w-3" />
-                  Edit crop
-                </Button>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="px-4 py-2 flex-1 overflow-auto">
-        <div className="flex items-start justify-between mb-3">
-          <div className="min-w-0 flex-1">
-            <h2 className="text-base font-semibold truncate">
-              {displayedAsset?.filename_original || 'No image selected'}
-            </h2>
-            {displayedAsset?.caption && (
-              <p className="text-sm text-muted-foreground mt-0.5 truncate">
-                {displayedAsset.caption}
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-2 pt-3">
+        {isIdle || !displayedAsset ? (
+          <div className="flex h-[clamp(11rem,32dvh,19rem)] flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-border bg-card px-6 text-center">
+            <ImageIcon className="size-8 text-primary" />
+            <h2 className="mt-1 text-base font-semibold">{isRendering ? 'Rendering to device…' : 'No photo on display'}</h2>
+            {!isRendering && (
+              <p className="text-sm text-muted-foreground">
+                {enabled.length ? 'Start the slideshow or choose a photo below.' :
+                  hasQueue ? 'Enable a photo in the queue to get started.' : 'Upload your first photo in the Library.'}
               </p>
             )}
           </div>
-          {!isIdle && (
-            <div className="flex items-center gap-1 text-xs text-muted-foreground ml-3 flex-shrink-0 mt-1">
-              <Clock className="w-3.5 h-3.5" />
-              <span>{formatTimeAgo(playbackState.display_started_at)}</span>
-            </div>
-          )}
-        </div>
-
-        {!isIdle && (
-          <div className="flex items-center gap-3 mb-4">
-            <div className="flex items-center gap-2 text-sm">
-              <div className="flex items-center gap-1 text-muted-foreground">
-                <Clock className="w-3.5 h-3.5" />
-                <span className="text-mono text-xs">{formatTimeout(timeRemaining)}</span>
-              </div>
-              <span className="text-muted-foreground/40">·</span>
-              <span className="text-xs text-muted-foreground">
-                {liveQueueItem?.timeout_seconds_override
-                  ? 'Item override'
-                  : `Default ${formatTimeout(playbackSettings.default_timeout_seconds)}`}
+        ) : (
+          <>
+            <button type="button" className="relative flex h-[clamp(13rem,36dvh,24rem)] [@media(min-height:760px)]:h-[min(41dvh,26rem)] w-full cursor-zoom-in items-center justify-center overflow-hidden rounded-2xl bg-neutral-900 shadow-sm"
+              onClick={() => setShowDetail(true)}>
+              <span className="sr-only">Open photo details</span>
+              <span aria-hidden="true" className="absolute -inset-6 bg-cover bg-center opacity-55 blur-2xl"
+                style={{ backgroundImage: `url("${displayedAsset.thumbnail_url}")` }} />
+              <span className="absolute inset-0 bg-black/25" />
+              <span className="relative flex h-full w-full items-center justify-center py-3">
+                <FittedPhoto key={displayedUrl} asset={displayedAsset} url={displayedUrl}
+                  device={deviceSettings} item={selectedQueueItem} />
               </span>
-            </div>
-            <div className="flex-1" />
-            <div className="flex items-center gap-1">
-              {playbackSettings.loop_enabled && (
-                <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-5 gap-1">
-                  <Repeat className="w-3 h-3" />
-                  Loop
-                </Badge>
+              <span role="status" className="absolute left-2.5 top-2.5 inline-flex items-center gap-1.5 rounded-full bg-black/80 px-2.5 py-1.5 text-xs font-medium text-white">
+                {isRendering ? <LoaderCircle className="size-3.5 animate-spin" /> :
+                  <span className={`size-2 rounded-full ${isPreview || isPaused ? 'bg-amber-300' : 'bg-emerald-400'}`} />}
+                {isRendering ? 'Rendering to device…' : modeLabel}
+              </span>
+              <span className="absolute bottom-2.5 right-2.5 rounded-full bg-black/65 p-2 text-white">
+                <Maximize2 className="size-4" />
+              </span>
+            </button>
+            <div className="mt-3 flex min-w-0 items-start gap-2">
+              <div className="min-w-0 flex-1">
+                <h2 className="truncate text-base font-semibold">{displayedAsset.filename_original}</h2>
+                {displayedAsset.caption && <p className="truncate text-sm text-muted-foreground">{displayedAsset.caption}</p>}
+              </div>
+              {!isRendering && (
+                <div className="mt-1 flex shrink-0 items-center gap-1.5 text-xs tabular-nums text-muted-foreground">
+                  <Clock className="size-3.5" />
+                  <span>{isPreview ? formatTimeout(selectedTimeout) : slideInfo}</span>
+                </div>
               )}
-              {playbackSettings.shuffle_enabled && (
-                <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-5 gap-1">
-                  <Shuffle className="w-3 h-3" />
-                  Shuffle
-                </Badge>
+            </div>
+
+            <div className="mb-4 mt-3 flex gap-2">
+              {!!availableModes?.length && <InkPreview settings={deviceSettings} selection={playbackState} modes={availableModes} disabled={busy} />}
+              {selectedFitMode === 'cover' && (
+                <Button variant="outline" disabled={busy} className="h-10 w-full gap-1.5 rounded-xl bg-card px-2 text-xs"
+                  onClick={() => setShowCropEditor(true)}>
+                  <Crop /> Edit crop
+                </Button>
               )}
             </div>
-          </div>
+          </>
         )}
 
-        <Separator className="mb-4" />
-
-        {queue.length > 0 && (
-          <div className="mb-4">
-            <div className="flex items-center justify-between mb-2">
-              <p className="text-xs text-muted-foreground">
-                {selectedQueueItem
-                  ? `${selectedQueueItem.position + 1} of ${queue.length}${
-                      selectedQueueItem.id === liveQueueItem?.id
-                        ? ' · live on device'
-                        : ' · selected for preview'
-                    }`
-                  : 'Tap a queued image to preview it here'}
-              </p>
-              {liveQueueItem && (
-                <Badge
-                  variant="secondary"
-                  className="text-[10px] px-2 py-0.5 h-6 gap-1 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-live-pulse" />
-                  Live {liveQueueItem.position + 1}/{queue.length}
-                </Badge>
-              )}
+        {hasQueue && (
+          <div className="mb-2 mt-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold">
+                Queue <span className="font-normal tabular-nums text-muted-foreground">
+                  {selectedQueueItem ? `· ${selectedQueueItem.position + 1} of ${queue.length}` : `· ${queue.length}`}
+                </span>
+              </h3>
+              <div className="flex gap-2 text-xs text-muted-foreground">
+                {playbackSettings.loop_enabled && <span className="flex items-center gap-1"><Repeat className="size-3.5" />Loop</span>}
+                {playbackSettings.shuffle_enabled && <span className="flex items-center gap-1"><Shuffle className="size-3.5" />Shuffle</span>}
+              </div>
             </div>
-            <div
-              ref={filmStripRef}
-              className="-mx-4 px-4 py-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-            >
+            <div ref={filmStripRef}
+              className="relative -mx-4 overflow-x-auto px-4 py-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <div className="flex min-w-max gap-3">
                 {queue.map((item) => {
                   const isLive = item.id === liveQueueItem?.id;
-                  const isSelected = item.id === selectedQueueItem?.id;
+                  const selected = item.id === selectedQueueItem?.id;
                   return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => onPreviewQueueItem(item.id)}
-                      className="flex w-16 flex-col gap-1.5 text-left"
-                      disabled={!item.enabled}
-                      ref={(node) => {
-                        queueItemRefs.current[item.id] = node;
-                      }}
-                    >
-                      <div
-                        className={`relative h-20 w-16 overflow-hidden rounded-xl border transition-all ${
-                          isSelected
-                            ? 'border-primary shadow-md shadow-primary/15'
-                            : 'border-border/60'
-                        } ${isLive ? 'ring-2 ring-emerald-500/60 ring-offset-2 ring-offset-background' : ''} ${
-                          item.enabled ? '' : 'opacity-45'
-                        }`}
-                      >
-                        <img
-                          src={item.asset.thumbnail_url || item.asset.original_url}
-                          alt={item.asset.filename_original}
-                          className="h-full w-full object-cover"
-                          loading="lazy"
-                        />
-                        <div className="absolute inset-x-0 top-0 flex items-start justify-between p-1">
-                          <span className="rounded-full bg-black/60 px-1.5 py-0.5 text-[9px] font-semibold text-white">
-                            {item.position + 1}
-                          </span>
-                          {isLive && (
-                            <span className="rounded-full bg-emerald-500/90 px-1.5 py-0.5 text-[9px] font-semibold text-white">
-                              Live
-                            </span>
-                          )}
-                        </div>
-                        {isSelected && !isLive && (
-                          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-primary/90 to-transparent px-2 py-2">
-                            <span className="text-[9px] font-semibold uppercase tracking-wide text-primary-foreground">
-                              Preview
-                            </span>
-                          </div>
+                    <button key={item.id} type="button" onClick={() => onPreviewQueueItem(item.id)}
+                      aria-pressed={selected}
+                      title={item.asset.filename_original}
+                      className="w-[4.25rem] shrink-0 rounded-xl text-left disabled:cursor-default"
+                      disabled={busy || (!item.enabled && !isLive)}
+                      ref={(node) => { queueItemRefs.current[item.id] = node; }}>
+                      <span className={`relative block h-[5.25rem] overflow-hidden rounded-xl border border-border/60 ${
+                        selected ? 'ring-2 ring-primary ring-offset-2 ring-offset-background' : ''
+                      } ${item.enabled ? '' : 'opacity-50 grayscale'}`}>
+                        <img src={item.asset.thumbnail_url || item.asset.original_url} alt=""
+                          className="size-full object-cover" loading="lazy" />
+                        <span className="absolute left-1 top-1 min-w-5 rounded-md bg-black/75 px-1.5 text-center text-[11px] font-medium leading-5 text-white">
+                          {item.position + 1}
+                        </span>
+                        {(isLive || selected) && (
+                          <span className={`absolute inset-x-0 bottom-0 py-1 text-center text-[11px] font-semibold text-white ${
+                            isLive ? 'bg-emerald-900/95' : 'bg-amber-950/95'
+                          }`}>{isLive ? 'Live' : 'Preview'}</span>
                         )}
-                        {!item.enabled && (
-                          <div className="absolute inset-0 bg-background/70" />
-                        )}
-                      </div>
-                      <p className="truncate text-[10px] font-medium text-foreground/85">
-                        {item.asset.filename_original}
-                      </p>
+                      </span>
+                      <span className="sr-only">Preview {item.asset.filename_original}</span>
                     </button>
                   );
                 })}
@@ -498,105 +311,60 @@ export default function NowPlaying({
             </div>
           </div>
         )}
-
-        {!isIdle && queue.length > 1 && liveQueueItem && (
-          <div className="mb-3">
-            <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Up Next
-            </span>
-            {(() => {
-              const nextIndex = (liveQueueItem.position + 1) % queue.length;
-              const nextItem = queue.find((item) => item.position === nextIndex);
-              if (!nextItem) return null;
-              return (
-                <div className="flex items-center gap-3 mt-2 p-2 rounded-lg bg-card/60">
-                  <img
-                    src={nextItem.asset.thumbnail_url || nextItem.asset.original_url}
-                    alt={nextItem.asset.filename_original}
-                    className="w-10 h-10 rounded object-cover flex-shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium truncate">
-                      {nextItem.asset.filename_original}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      {nextItem.fit_mode} ·{' '}
-                      {nextItem.timeout_seconds_override
-                        ? formatTimeout(nextItem.timeout_seconds_override)
-                        : 'Default timeout'}
-                    </p>
-                  </div>
-                </div>
-              );
-            })()}
-          </div>
-        )}
-      </div>
-
-      <div className="px-4 pb-3 pt-1">
-        <div className="flex items-center justify-center">
-          {isIdle ? (
-            <Button
-              size="icon"
-              className="h-14 w-14 rounded-full bg-primary hover:bg-primary/90 shadow-lg shadow-primary/25"
-              id="btn-play"
-              disabled
-            >
-              <Play className="w-6 h-6 ml-0.5" />
-            </Button>
-          ) : isPaused ? (
-            <Button
-              size="icon"
-              className="h-14 w-14 rounded-full bg-primary hover:bg-primary/90 shadow-lg shadow-primary/25"
-              onClick={onResume}
-              id="btn-play"
-            >
-              <Play className="w-6 h-6 ml-0.5" />
-            </Button>
-          ) : (
-            <Button
-              size="icon"
-              className="h-14 w-14 rounded-full bg-primary hover:bg-primary/90 shadow-lg shadow-primary/25"
-              onClick={onPause}
-              id="btn-pause"
-            >
-              <Pause className="w-6 h-6" />
-            </Button>
-          )}
-        </div>
-        {hasQueue && (
-          <p className="mt-2 text-center text-[11px] text-muted-foreground">
-            Tap a queue thumbnail to preview it here. Use Apply to send the selected image live.
+        {isPreview && activeAsset && <p className="truncate text-xs text-muted-foreground">On display · {activeAsset.filename_original}</p>}
+        {showUpcoming && (
+          <p className="truncate text-xs text-muted-foreground">
+            {enabled.length === 0 ? 'No more enabled photos' : playbackSettings.shuffle_enabled && enabled.length > 1
+              ? 'Up next · A random enabled photo'
+              : !nextItem ? 'Last photo · Playback will pause'
+              : nextItem.id === liveQueueItem?.id ? 'Only one photo enabled' : `Up next · ${nextItem.asset.filename_original}`}
           </p>
         )}
       </div>
 
+      <div className="flex shrink-0 items-center justify-center gap-3 border-t border-border/60 px-4 py-3">
+        {isPreview ? (
+          <>
+            <Button className="h-11 flex-1 rounded-xl" variant="outline" disabled={busy}
+              onClick={onCancelPreview}>
+              {activeAsset ? 'Back to live' : 'Cancel'}
+            </Button>
+            <Button className="h-11 flex-1 rounded-xl" disabled={busy} onClick={onApply}>
+              <Send /> Apply
+            </Button>
+          </>
+        ) : isIdle ? (
+          <Button className="h-11 w-full rounded-xl" disabled={busy || !enabled.length} id="btn-play" onClick={onStart}>
+            <Play /> Start slideshow
+          </Button>
+        ) : (
+          <>
+            <Button variant="outline" className="size-11 rounded-full bg-card" id="btn-previous"
+              aria-label="Show previous photo on display" disabled={busy || !enabled.length} onClick={onPrevious}>
+              <SkipBack />
+            </Button>
+            <Button className="h-11 min-w-32 rounded-full px-5" disabled={busy}
+              id={isPaused ? 'btn-play' : 'btn-pause'} onClick={isPaused ? onResume : onPause}>
+              {isPaused ? <><Play /> Resume</> : <><Pause /> Pause</>}
+            </Button>
+            <Button variant="outline" className="size-11 rounded-full bg-card" id="btn-next"
+              aria-label="Show next photo on display" disabled={busy || !enabled.length} onClick={onStart}>
+              <SkipForward />
+            </Button>
+          </>
+        )}
+      </div>
+
       <Dialog open={showDetail} onOpenChange={setShowDetail}>
-        <DialogContent className="mx-auto flex max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-sm flex-col rounded-2xl p-0 overflow-hidden">
+        <DialogContent className="mx-auto grid-cols-1 max-h-[94dvh] w-[calc(100vw-1.25rem)] max-w-sm space-y-0 overflow-y-auto rounded-2xl p-0">
           {displayedAsset && (
             <>
-              <div className="relative w-full bg-black/90" style={{ paddingBottom: '60%' }}>
-                <div className="absolute inset-0 flex items-center justify-center p-4">
-                  <div
-                    style={{ aspectRatio: `${previewAspectRatio}` }}
-                    className="relative h-full max-w-full overflow-hidden rounded-lg"
-                  >
-                    <img
-                      src={displayedAsset.original_url || displayedUrl || ''}
-                      alt={displayedAsset.filename_original}
-                      className={
-                        displayedCrop
-                          ? 'absolute max-w-none select-none'
-                          : 'absolute inset-0 h-full w-full object-contain'
-                      }
-                      style={displayedCrop ? cropProfileToImageStyle(displayedCrop) : undefined}
-                      draggable={false}
-                    />
-                  </div>
-                </div>
+              <div className="flex h-[clamp(13rem,44dvh,25rem)] w-full items-center justify-center bg-neutral-900 p-4">
+                <FittedPhoto key={displayedUrl} asset={displayedAsset} url={displayedUrl}
+                  device={deviceSettings} item={selectedQueueItem} />
               </div>
 
-              <div className="min-h-0 overflow-y-auto p-4 space-y-4">
+              <div className="min-w-0 space-y-4 p-4 pt-0">
                 <DialogHeader className="space-y-1">
                   <div className="flex min-w-0 items-start justify-between gap-3">
                     <DialogTitle className="min-w-0 flex-1 truncate text-base">
@@ -609,7 +377,7 @@ export default function NowPlaying({
                     )}
                   </div>
                   {displayedAsset.caption && (
-                    <p className="text-sm text-muted-foreground">{displayedAsset.caption}</p>
+                    <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{displayedAsset.caption}</p>
                   )}
                 </DialogHeader>
 
@@ -636,7 +404,7 @@ export default function NowPlaying({
 
                 <div className="grid grid-cols-2 gap-3 text-sm text-muted-foreground">
                   <div className="rounded-xl bg-muted/60 px-3 py-2">
-                    <span className="block text-[10px] uppercase tracking-wide text-muted-foreground/70">
+                    <span className="block text-[10px] uppercase tracking-wide text-muted-foreground">
                       Resolution
                     </span>
                     <span className="block mt-1">
@@ -644,7 +412,7 @@ export default function NowPlaying({
                     </span>
                   </div>
                   <div className="rounded-xl bg-muted/60 px-3 py-2">
-                    <span className="block text-[10px] uppercase tracking-wide text-muted-foreground/70">
+                    <span className="block text-[10px] uppercase tracking-wide text-muted-foreground">
                       Queue
                     </span>
                     <span className="block mt-1">
@@ -653,13 +421,13 @@ export default function NowPlaying({
                   </div>
                 </div>
 
-                {canSimulate && <InkPreview settings={deviceSettings} disabled={isRendering} />}
+                {!!availableModes?.length && <InkPreview settings={deviceSettings} selection={playbackState} modes={availableModes} disabled={busy} />}
                 <div className="flex gap-2">
                   {selectedFitMode === 'cover' && (
                     <Button
                       size="sm"
                       variant="secondary"
-                      className="flex-1 h-9 text-xs gap-1.5 rounded-lg"
+                      disabled={busy} className="flex-1 h-10 text-xs gap-1.5 rounded-lg"
                       onClick={() => setShowCropEditor(true)}
                     >
                       <Crop className="w-3.5 h-3.5" />
@@ -669,7 +437,7 @@ export default function NowPlaying({
                   {isPreview ? (
                     <Button
                       size="sm"
-                      className="flex-1 h-9 text-xs gap-1.5 rounded-lg"
+                      disabled={busy} className="flex-1 h-10 text-xs gap-1.5 rounded-lg"
                       onClick={() => {
                         onApply();
                         setShowDetail(false);
@@ -682,20 +450,20 @@ export default function NowPlaying({
                     <Button
                       variant="secondary"
                       size="sm"
-                      className="w-full h-9 text-xs rounded-lg"
+                      className="flex-1 h-10 text-xs rounded-lg"
                       onClick={() => setShowDetail(false)}
                     >
                       Close
                     </Button>
                   )}
                 </div>
-                {isPreview && liveQueueItem && (
+                {isPreview && activeAsset && (
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="w-full h-9 text-xs rounded-lg"
+                    className="flex-1 h-10 text-xs rounded-lg"
                     onClick={() => {
-                      onPreviewQueueItem(liveQueueItem.id);
+                      onCancelPreview();
                       setShowDetail(false);
                     }}
                   >
