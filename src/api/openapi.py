@@ -14,6 +14,15 @@ PATH_PARAM_RE = re.compile(r"<(?:(?P<converter>[^:<>]+):)?(?P<name>[^<>]+)>")
 ERROR_SCHEMA = {"$ref": "#/components/schemas/Error"}
 
 COMPONENT_SCHEMAS: dict[str, Any] = {
+    "ExpectedSelection": {
+        "type": "object", "additionalProperties": False,
+        "description": "If supplied, reject a stale selection before rendering.",
+        "required": ["asset_id", "queue_item_id"],
+        "properties": {
+            "asset_id": {"type": "string", "minLength": 1},
+            "queue_item_id": {"type": "string", "nullable": True},
+        },
+    },
     "Error": {
         "type": "object",
         "required": ["error"],
@@ -172,6 +181,7 @@ COMPONENT_SCHEMAS: dict[str, Any] = {
             "sharpness": {"type": "number", "minimum": 0, "maximum": 2},
             "brightness": {"type": "number", "minimum": 0, "maximum": 2},
             "inky_saturation": {"type": "number", "minimum": 0, "maximum": 1},
+            "dither_mode": {"type": "string", "enum": ["photo", "classic", "graphics", "atkinson", "fine"]},
         },
     },
     "DeviceSettingsPatch": {
@@ -333,11 +343,11 @@ ROUTE_METADATA: dict[tuple[str, str], dict[str, Any]] = {
         "requestBody": _json_request_body("#/components/schemas/QueueItemSettingsInput"),
     },
     ("POST", "/api/queue/reorder"): {
-        "summary": "Reorder queue",
+        "summary": "Reorder queue and select manual sorting in one transaction",
         "requestBody": _json_request_body("#/components/schemas/QueueReorderInput"),
     },
     ("POST", "/api/queue/sort"): {
-        "summary": "Sort queue",
+        "summary": "Sort queue and save its sort mode in one transaction",
         "requestBody": _json_request_body("#/components/schemas/QueueSortInput"),
     },
     ("POST", "/api/queue/apply-now"): {
@@ -364,6 +374,66 @@ ROUTE_METADATA: dict[tuple[str, str], dict[str, Any]] = {
     ("PATCH", "/api/settings"): {
         "summary": "Save device and playback settings together",
         "requestBody": _json_request_body("#/components/schemas/AppSettingsPatch"),
+    },
+    ("GET", "/api/snapshot"): {
+        "summary": "Read playback, display status, device settings and the catalogue revision",
+    },
+    ("DELETE", "/api/playback/preview"): {
+        "summary": "Cancel the shared preview without changing playback or the timer",
+        "requestBody": {"required": False, "content": {"application/json": {"schema": {
+            "type": "object", "properties": {"expected": {"$ref": "#/components/schemas/ExpectedSelection"}},
+        }}}},
+        "responses": {
+            "200": _json_response("Current playback state"),
+            "400": _error_response("Invalid selection"),
+            "409": _error_response("Selection changed"),
+        },
+    },
+    ("POST", "/api/playback/apply"): {
+        "summary": "Apply the selected preview",
+        "requestBody": {"required": False, "content": {"application/json": {"schema": {
+            "type": "object", "properties": {
+                "expected": {"$ref": "#/components/schemas/ExpectedSelection"},
+            },
+        }}}},
+    },
+    ("POST", "/api/display/preview"): {
+        "summary": "Simulate the selected or active frame without saving or refreshing",
+        "requestBody": {"required": True, "content": {"application/json": {"schema": {
+            "type": "object", "additionalProperties": False, "properties": {
+                "image_settings": {"$ref": "#/components/schemas/ImageSettingsPatch"},
+                "inverted_image": {"type": "boolean"},
+                "expected": {"$ref": "#/components/schemas/ExpectedSelection"},
+            },
+        }}}},
+        "responses": {
+            "200": {"description": "Simulated portrait", "content": {
+                "image/png": {"schema": {"type": "string", "format": "binary"}},
+            }},
+            "400": _error_response("Invalid settings or no selection"),
+            "409": _error_response("Selection changed"),
+            "503": _error_response("Display unavailable"),
+        },
+    },
+    ("POST", "/api/playback/rerender-active"): {
+        "summary": "Reapply the active photo, optionally forcing a physical refresh",
+        "requestBody": {"required": False, "content": {"application/json": {"schema": {
+            "type": "object", "properties": {
+                "force": {"type": "boolean", "default": False},
+                "expected": {"$ref": "#/components/schemas/ExpectedSelection"},
+            },
+        }}}},
+    },
+    ("GET", "/api/queue/items/{queue_item_id}/fitted-image"): {
+        "summary": "Fetch the screen-sized photo with its crop or background applied",
+        "responses": {
+            "200": {"description": "Fitted photo", "content": {
+                "image/jpeg": {"schema": {"type": "string", "format": "binary"}},
+            }},
+            "304": {"description": "Cached photo is current"},
+            "404": _error_response("Queue item missing"),
+            "503": _error_response("Photo unavailable"),
+        },
     },
     ("GET", "/api/current-image"): {
         "summary": "Fetch current rendered image",
@@ -558,6 +628,8 @@ def _default_responses(method: str, openapi_path: str) -> dict[str, Any]:
     responses: dict[str, Any] = {success_code: _json_response("Success")}
     if method in {"POST", "PUT", "PATCH"}:
         responses["400"] = _error_response("Invalid request")
+    if openapi_path in {"/api/playback/apply", "/api/playback/rerender-active"}:
+        responses["409"] = _error_response("Selection changed")
     if openapi_path != "/health":
         responses["404"] = _error_response("Not found")
     if method in {"POST"} and openapi_path == "/api/assets":

@@ -6,7 +6,6 @@ import { capture, disableMotion, prepareDocsPage, seedDocsState, wait } from './
 const baseUrl = process.env.SCREENSHOT_URL ?? 'http://127.0.0.1:8090';
 const outputDir = new URL('../docs/screenshots/mobile-430x932/', import.meta.url);
 
-await fs.rm(outputDir, { recursive: true, force: true });
 await fs.mkdir(outputDir, { recursive: true });
 
 const browser = await chromium.launch({ headless: true });
@@ -25,9 +24,10 @@ await disableMotion(page);
 
 const seeded = await seedDocsState(page);
 const [liveQueueItem, secondQueueItem] = seeded.queue;
-const [firstAsset, secondAsset] = seeded.assets;
+const [firstAsset] = seeded.assets;
 
 await page.reload({ waitUntil: 'networkidle' });
+await disableMotion(page);
 await page.waitForSelector('#bottom-nav');
 
 await capture(page, outputDir, '01-now-playing-live.png');
@@ -56,6 +56,7 @@ await page.evaluate(async (queueItemId) => {
   });
 }, secondQueueItem.id);
 await page.reload({ waitUntil: 'networkidle' });
+await disableMotion(page);
 await page.waitForSelector('#bottom-nav');
 await page.waitForSelector('text=Preview — not yet live');
 await capture(page, outputDir, '05-now-playing-preview.png');
@@ -71,6 +72,7 @@ await page.locator('#tab-queue').click();
 await page.waitForSelector(`#queue-item-${liveQueueItem.id}`);
 await capture(page, outputDir, '07-queue-list.png');
 
+await page.locator(`#queue-item-${secondQueueItem.id}`).getByRole('button', { name: /Actions for/ }).click();
 await page.locator(`#queue-item-${secondQueueItem.id}-settings`).click();
 await page.waitForSelector('text=Queue item settings');
 await capture(page, outputDir, '08-queue-item-settings.png');
@@ -80,9 +82,14 @@ await page.locator('#tab-settings').click();
 await page.waitForSelector('#toggle-invert');
 await capture(page, outputDir, '09-settings-top.png');
 
-await page.getByText('Image Enhancement').scrollIntoViewIfNeeded();
+await page.getByText('Image Enhancement').evaluate((el) => el.scrollIntoView({ block: 'start' }));
 await wait(100);
 await capture(page, outputDir, '10-settings-image-enhancement.png');
+
+await page.getByRole('button', { name: 'Preview inks' }).click();
+await page.getByLabel('Compare with').selectOption('graphics');
+await page.getByRole('slider', { name: 'Comparison divider' }).waitFor();
+await capture(page, outputDir, '11-ink-comparison.png');
 
 await browser.close();
 

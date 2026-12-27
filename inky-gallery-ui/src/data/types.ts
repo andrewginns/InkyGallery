@@ -63,7 +63,10 @@ export interface PlaybackState {
   last_image_hash?: string | null;
   last_rendered_at?: string | null;
   time_remaining_seconds?: number | null;
+  observed_at_ms?: number;
 }
+
+export type DitherMode = 'photo' | 'classic' | 'graphics' | 'fine' | 'atkinson';
 
 export interface DeviceSettings {
   name: string;
@@ -74,6 +77,7 @@ export interface DeviceSettings {
   time_format: '12h' | '24h';
   log_system_stats: boolean;
   image_settings: {
+    dither_mode: DitherMode;
     saturation: number;
     contrast: number;
     sharpness: number;
@@ -82,17 +86,25 @@ export interface DeviceSettings {
   };
 }
 
-export interface DisplayStatus {
+export type DevicePatch = Partial<Omit<DeviceSettings, 'image_settings'>> & {
+  image_settings?: Partial<DeviceSettings['image_settings']>;
+};
+
+export type SelectionState = Pick<PlaybackState,
+  'active_asset_id' | 'active_queue_item_id' | 'preview_asset_id' | 'preview_queue_item_id'>;
+
+export interface DisplayStatus extends SelectionState {
   resolution: [number, number];
   orientation: 'horizontal' | 'vertical';
-  active_asset_id: string | null;
-  preview_asset_id: string | null;
   mode: PlaybackState['mode'];
   current_image_url: string;
   current_image_hash: string | null;
   last_rendered_at: string | null;
   default_timeout_seconds: number;
   time_remaining_seconds: number | null;
+  buttons?: { state: 'ready' | 'disabled' | 'unavailable' | 'starting' | 'stopped'; actions: Record<string, string> };
+  navigation?: { pending: number; recent: {id: number; status: string; action: string}[] };
+  preload?: { state: string; ms?: number };
   hardware: {
     display_type: 'inky';
     hardware_enabled: boolean;
@@ -102,6 +114,16 @@ export interface DisplayStatus {
     init_error: string | null;
     current_image_path: string;
     current_image_exists: boolean;
+    dither_modes?: DitherMode[];
+    driver_version?: string | null;
+    app_revision?: string | null;
+    pi_model?: string | null;
+    eeprom_variant?: number | null;
+    refresh_speed?: string | null;
+    refreshing?: boolean;
+    last_refresh_ms?: number | null;
+    skipped?: number;
+    palette?: string | null;
   };
 }
 

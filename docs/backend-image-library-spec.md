@@ -50,6 +50,8 @@ Limits:
 
 - max upload size per file: `20 MiB`
 - max image size: `32` megapixels
+- default request limit of `64 MiB` including multipart overhead
+- private uploaded source bytes alongside normalised browser files for new photos
 
 ### Queue
 
@@ -59,7 +61,7 @@ Supports:
 - apply-now insertion for immediate display
 - enabled/disabled items
 - manual reorder
-- server-side sort modes
+- server-side sorting with the order and sort mode committed in the same transaction
 - per-item timeout override
 - per-item fit/background settings
 
@@ -78,8 +80,10 @@ Supports:
 Important semantics:
 
 - Preview changes UI state only.
-- Apply triggers a real device render.
-- Live playback continues independently of browsing.
+- Apply commits playback after a successful display update. An unchanged ink pattern can skip the physical refresh.
+- Live playback continues independently of browsing. Cancelling a preview leaves the active timer unchanged.
+- A client can send an expected photo and queue entry to reject a stale selection before rendering.
+- The physical buttons and web controls use the same navigation worker. Adjacent direction changes waiting behind a refresh share a single final write.
 
 ### Device Settings
 
@@ -98,6 +102,7 @@ Preserved defaults:
 - `sharpness: 1.0`
 - `saturation: 1.0`
 - `inky_saturation: 0.5`
+- `dither_mode: photo` on Spectra 6
 
 The product currently assumes portrait display usage.
 
@@ -122,11 +127,11 @@ Current flow:
 1. Resolve the active or selected asset
 2. Apply saved crop when relevant
 3. Fit or contain the image for the device
-4. Apply device-level image enhancement settings
-5. Write `current_image.png`
-6. Send the rendered frame to the Inky display
+4. Rotate, apply device-level image enhancements and prepare the panel pixels
+5. Send the frame unless it matches the previous successful write and a forced refresh was not requested
+6. Atomically replace `current_image.png` after a successful refresh, then commit playback state
 
-The web UI may move faster than the physical panel refresh. The backend and frontend both treat device rendering as an eventual operation rather than an instant synchronous one.
+The physical update can take many seconds. A Gallery process owns one display writer. A snapshot request can still show the last committed state while the panel is busy. See the [Spectra 6 guide](spectra6.md) for cache limits, ink presets and status fields.
 
 ## API Reference
 

@@ -1,5 +1,5 @@
 import type { Dispatch, SetStateAction } from 'react';
-import { applyPreview, pausePlayback, previewPlayback, resumePlayback } from '@/lib/api';
+import { applyPreview, cancelPreview, pausePlayback, previewPlayback, resumePlayback } from '@/lib/api';
 import { buildOptimisticApplyState } from '@/lib/playback-state';
 import { extractErrorMessage } from '@/lib/error';
 import type { PlaybackSettings, PlaybackState, QueueItem } from '@/data/types';
@@ -11,7 +11,7 @@ interface UsePlaybackActionsOptions {
   setPlaybackState: Dispatch<SetStateAction<PlaybackState>>;
   setActiveTab: (tab: 'now-playing' | 'library' | 'queue' | 'settings') => void;
   refreshPlaybackAndDisplay: () => Promise<void>;
-  runAction: (message: string, action: () => Promise<void>) => Promise<void>;
+  runAction: (message: string, action: () => Promise<void>) => Promise<boolean>;
   setErrorMessage: (message: string | null) => void;
   setIsRenderingToDevice: (value: boolean) => void;
 }
@@ -27,16 +27,18 @@ export function usePlaybackActions({
   setErrorMessage,
   setIsRenderingToDevice,
 }: UsePlaybackActionsOptions) {
-  const handlePreviewQueueItem = async (queueItemId: string) => {
-    setErrorMessage(null);
-    setActiveTab('now-playing');
-    try {
+  const handlePreviewQueueItem = (queueItemId: string) =>
+    runAction('Selecting photo…', async () => {
       await previewPlayback({ queue_item_id: queueItemId });
       await refreshPlaybackAndDisplay();
-    } catch (error) {
-      setErrorMessage(extractErrorMessage(error));
-    }
-  };
+      setActiveTab('now-playing');
+    });
+
+  const handleCancelPreview = () =>
+    runAction('Closing preview…', async () => {
+      await cancelPreview(playbackState);
+      await refreshPlaybackAndDisplay();
+    });
 
   const handlePause = () =>
     runAction('Pausing playback…', async () => {
@@ -56,10 +58,11 @@ export function usePlaybackActions({
     setIsRenderingToDevice(true);
     setPlaybackState(buildOptimisticApplyState(playbackState, queue, playbackSettings));
     try {
-      await applyPreview();
+      await applyPreview(playbackState);
       await refreshPlaybackAndDisplay();
     } catch (error) {
       setPlaybackState(previousPlaybackState);
+      await refreshPlaybackAndDisplay();
       setErrorMessage(extractErrorMessage(error));
       throw error;
     } finally {
@@ -77,6 +80,7 @@ export function usePlaybackActions({
 
   return {
     handlePreviewQueueItem,
+    handleCancelPreview,
     handlePause,
     handleResume,
     handleApply,

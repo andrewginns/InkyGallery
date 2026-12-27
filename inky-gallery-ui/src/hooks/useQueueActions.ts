@@ -3,10 +3,8 @@ import {
   addQueueItems,
   applyAssetNow,
   deleteQueueItem,
-  getQueue,
   reorderQueue,
   sortQueue,
-  updatePlaybackSettings,
   updateQueueItem,
 } from '@/lib/api';
 import type { PlaybackSettings, QueueItem, QueueSortMode } from '@/data/types';
@@ -17,7 +15,7 @@ interface UseQueueActionsOptions {
   setActiveTab: (tab: 'now-playing' | 'library' | 'queue' | 'settings') => void;
   setPlaybackSettings: Dispatch<SetStateAction<PlaybackSettings>>;
   refreshPlaybackAndDisplay: () => Promise<void>;
-  runAction: (message: string, action: () => Promise<void>) => Promise<void>;
+  runAction: (message: string, action: () => Promise<void>, options?: { writesDisplay: boolean }) => Promise<boolean>;
 }
 
 export function useQueueActions({
@@ -31,16 +29,15 @@ export function useQueueActions({
   const handleAddToQueue = (assetIds: string[]) =>
     runAction('Updating queue…', async () => {
       await addQueueItems(assetIds);
-      setQueue(await getQueue());
+      await refreshPlaybackAndDisplay();
     });
 
   const handleApplyAssetNow = (assetId: string) =>
     runAction('Rendering to device…', async () => {
       setActiveTab('now-playing');
       await applyAssetNow(assetId);
-      setQueue(await getQueue());
       await refreshPlaybackAndDisplay();
-    });
+    }, { writesDisplay: true });
 
   const handleUpdateQueueItem = (queueItemId: string, updates: Partial<QueueItem>) =>
     runAction('Saving queue settings…', async () => {
@@ -52,7 +49,6 @@ export function useQueueActions({
   const handleRemoveQueueItem = (queueItemId: string) =>
     runAction('Removing queue item…', async () => {
       await deleteQueueItem(queueItemId);
-      setQueue(await getQueue());
       await refreshPlaybackAndDisplay();
     });
 
@@ -73,20 +69,16 @@ export function useQueueActions({
         orderedIds[targetIndex],
         orderedIds[currentIndex],
       ];
-      const nextQueue = await reorderQueue(orderedIds);
-      setQueue(nextQueue);
-      const nextSettings = await updatePlaybackSettings({ queue_sort_mode: 'manual' });
-      setPlaybackSettings(nextSettings);
+      const saved = await reorderQueue(orderedIds);
+      setQueue(saved.items);
+      setPlaybackSettings(saved.playback_settings);
     });
 
   const handleSortQueue = (sortMode: QueueSortMode) =>
     runAction('Sorting queue…', async () => {
-      const [nextQueue, nextSettings] = await Promise.all([
-        sortQueue(sortMode),
-        updatePlaybackSettings({ queue_sort_mode: sortMode }),
-      ]);
-      setQueue(nextQueue);
-      setPlaybackSettings(nextSettings);
+      const saved = await sortQueue(sortMode);
+      setQueue(saved.items);
+      setPlaybackSettings(saved.playback_settings);
       await refreshPlaybackAndDisplay();
     });
 

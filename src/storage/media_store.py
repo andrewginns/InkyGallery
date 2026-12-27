@@ -1,4 +1,5 @@
 import shutil
+import threading
 from pathlib import Path
 from werkzeug.utils import secure_filename
 
@@ -10,6 +11,9 @@ class MediaStore:
         self.originals_dir = self.media_dir / "originals"
         self.thumbnails_dir = self.media_dir / "thumbnails"
         self.current_image_path = Path(current_image_path)
+        # A 32 MP input can take several hundred MiB while being converted.
+        # Uploads and uncached display fits share this one full-size slot.
+        self.full_size_image = threading.Lock()
         self.ensure_directories()
 
     def ensure_directories(self):

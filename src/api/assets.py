@@ -17,8 +17,8 @@ def create_assets_blueprint(asset_service, playback_controller):
             return jsonify({"error": "limit and cursor must be integers"}), 400
         if limit <= 0 or limit > 200:
             return jsonify({"error": "limit must be between 1 and 200"}), 400
-        if cursor < 0:
-            return jsonify({"error": "cursor must be zero or greater"}), 400
+        if not 0 <= cursor <= 2**63 - 1:
+            return jsonify({"error": "cursor must be a non-negative 64-bit integer"}), 400
         return jsonify(asset_service.list_assets(q=q, sort=sort, favorite=favorite, limit=limit, cursor=cursor))
 
     @blueprint.post("/api/assets")
@@ -45,7 +45,10 @@ def create_assets_blueprint(asset_service, playback_controller):
 
     @blueprint.patch("/api/assets/<asset_id>")
     def patch_asset(asset_id: str):
-        asset = asset_service.update_asset(asset_id, request.get_json(force=True, silent=True) or {})
+        try:
+            asset = asset_service.update_asset(asset_id, request.get_json(force=True, silent=True))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
         if not asset:
             return jsonify({"error": "Asset not found"}), 404
         return jsonify(asset)
@@ -77,21 +80,27 @@ def create_assets_blueprint(asset_service, playback_controller):
 
     @blueprint.delete("/api/assets/<asset_id>")
     def delete_asset(asset_id: str):
-        if not asset_service.serialize_asset(asset_id):
-            return jsonify({"error": "Asset not found"}), 404
-        asset_service.delete_assets([asset_id])
-        playback_controller.reconcile_state()
+        with playback_controller.lock:
+            try:
+                asset_service.delete_assets([asset_id])
+            except ValueError:
+                return jsonify({"error": "Asset not found"}), 404
+            playback_controller.reconcile_state()
         playback_controller.wake_event.set()
         return jsonify({"success": True})
 
     @blueprint.post("/api/assets/bulk-delete")
     def bulk_delete_assets():
         data = request.get_json(force=True, silent=True) or {}
-        asset_ids = data.get("asset_ids", [])
+        asset_ids = data.get("asset_ids", []) if isinstance(data, dict) else []
         if not isinstance(asset_ids, list) or not asset_ids:
             return jsonify({"error": "asset_ids must be a non-empty list"}), 400
-        asset_service.delete_assets(asset_ids)
-        playback_controller.reconcile_state()
+        with playback_controller.lock:
+            try:
+                asset_service.delete_assets(asset_ids)
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
+            playback_controller.reconcile_state()
         playback_controller.wake_event.set()
         return jsonify({"success": True, "deleted_asset_ids": asset_ids})
 

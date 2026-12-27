@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#f6efe5" />
     <meta name="color-scheme" content="light dark" />
     <meta name="application-name" content="InkyGallery" />
@@ -20,7 +20,8 @@
         const storageKey = 'inkygallery-theme-preference';
         const root = document.documentElement;
         const themeMeta = document.querySelector('meta[name="theme-color"]');
-        const stored = localStorage.getItem(storageKey);
+        let stored;
+        try { stored = localStorage.getItem(storageKey); } catch { /* Use the system theme. */ }
         const preference =
           stored === 'light' || stored === 'dark' || stored === 'system' ? stored : 'system';
         const resolved =

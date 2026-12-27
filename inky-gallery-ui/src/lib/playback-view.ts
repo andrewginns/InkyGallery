@@ -16,6 +16,6 @@ export function derivePlaybackView(
     displayedAsset: previewAsset || activeAsset,
     liveQueueItem,
     previewQueueItem,
-    selectedQueueItem: previewQueueItem || liveQueueItem,
+    selectedQueueItem: playbackState.preview_asset_id ? previewQueueItem : liveQueueItem,
   };
 }

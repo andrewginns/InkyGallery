@@ -1,5 +1,7 @@
 from flask import Blueprint, jsonify, request
 
+from api.selection import expected_selection
+
 
 def create_playback_blueprint(playback_controller):
     blueprint = Blueprint("playback_api", __name__)
@@ -29,10 +31,22 @@ def create_playback_blueprint(playback_controller):
             return jsonify({"error": str(exc)}), 400
         return jsonify(state)
 
+    @blueprint.delete("/api/playback/preview")
+    def cancel_preview():
+        data = request.get_json(silent=True) if request.data else {}
+        if not isinstance(data, dict):
+            return jsonify({"error": "Expected a JSON object"}), 400
+        try:
+            state = playback_controller.cancel_preview(expected=expected_selection(data))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(state)
+
     @blueprint.post("/api/playback/apply")
     def apply_preview():
         try:
-            state = playback_controller.apply_preview()
+            data = request.get_json(force=True, silent=True) or {}
+            state = playback_controller.apply_preview(expected=expected_selection(data))
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         except RuntimeError as exc:
@@ -41,8 +55,13 @@ def create_playback_blueprint(playback_controller):
 
     @blueprint.post("/api/playback/rerender-active")
     def rerender_active():
+        data = request.get_json(silent=True) if request.data else {}
+        if not isinstance(data, dict) or not isinstance(data.get("force", False), bool):
+            return jsonify({"error": "force must be a boolean"}), 400
         try:
-            state = playback_controller.rerender_active()
+            state = playback_controller.rerender_active(
+                force=data.get("force", False), expected=expected_selection(data)
+            )
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         except RuntimeError as exc:
@@ -71,7 +90,10 @@ def create_playback_blueprint(playback_controller):
 
     @blueprint.post("/api/playback/pause")
     def pause():
-        return jsonify(playback_controller.pause())
+        try:
+            return jsonify(playback_controller.pause())
+        except RuntimeError as exc:
+            return jsonify({"error": str(exc)}), 503
 
     @blueprint.post("/api/playback/resume")
     def resume():
@@ -79,6 +101,8 @@ def create_playback_blueprint(playback_controller):
             state = playback_controller.resume()
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
+        except RuntimeError as exc:
+            return jsonify({"error": str(exc)}), 503
         return jsonify(state)
 
     return blueprint

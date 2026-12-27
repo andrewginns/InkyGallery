@@ -151,6 +151,19 @@ class AssetsRepository:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def page_metadata(self, items):
+        """Fetch all crop and thumbnail information for a page in two queries."""
+        thumbs, crops = {}, {}
+        ids = [item["id"] for item in items]
+        if ids:
+            marks = ",".join("?" for _ in ids)
+            with self.database.connection() as conn:
+                for row in conn.execute(f"SELECT asset_id, kind FROM asset_variants WHERE asset_id IN ({marks})", ids):
+                    thumbs.setdefault(row["asset_id"], set()).add(row["kind"])
+                for row in conn.execute(f"SELECT * FROM asset_crop_profiles WHERE asset_id IN ({marks})", ids):
+                    crops[row["asset_id"]] = dict(row)
+        return thumbs, crops
+
     def get_variant(self, asset_id: str, kind: str):
         with self.database.connection() as conn:
             row = conn.execute(

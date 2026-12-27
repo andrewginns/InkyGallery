@@ -1,4 +1,8 @@
-from flask import Blueprint, jsonify, request
+import io
+import json
+
+from flask import Blueprint, Response, jsonify, request, send_file
+from werkzeug.http import generate_etag
 
 
 def create_queue_blueprint(queue_service, playback_controller):
@@ -7,6 +11,34 @@ def create_queue_blueprint(queue_service, playback_controller):
     @blueprint.get("/api/queue")
     def get_queue():
         return jsonify(queue_service.list_queue())
+
+    @blueprint.get("/api/queue/items/<queue_item_id>/fitted-image")
+    def fitted_image(queue_item_id: str):
+        """Return the portrait photo as fitted, before enhancement or ink simulation."""
+        display = playback_controller.display_service
+        item = queue_service.queue_repo.get_item(queue_item_id)
+        if not item:
+            return jsonify({"error": "Queue item not found"}), 404
+        crop = display.assets_repo.get_crop_profile(item["asset_id"]) if item["fit_mode"] == "cover" else None
+        tag = generate_etag(json.dumps([
+            "fitted-jpeg-v1", item["asset_id"], item["fit_mode"], item["background_mode"],
+            item["background_color"], display.get_display_dimensions(), crop,
+        ], sort_keys=True).encode())
+        if request.if_none_match.contains(tag):
+            response = Response(status=304)
+        else:
+            try:
+                image = display.fit_item(item)
+            except (ValueError, RuntimeError):
+                return jsonify({"error": "Could not load this photo"}), 503
+            output = io.BytesIO()
+            image.save(output, "JPEG", quality=91, subsampling=0)
+            output.seek(0)
+            response = send_file(output, mimetype="image/jpeg", conditional=False)
+        response.set_etag(tag)
+        response.cache_control.private = True
+        response.cache_control.no_cache = True
+        return response
 
     @blueprint.post("/api/queue/items")
     def add_queue_items():
@@ -36,10 +68,11 @@ def create_queue_blueprint(queue_service, playback_controller):
 
     @blueprint.delete("/api/queue/items/<queue_item_id>")
     def delete_queue_item(queue_item_id: str):
-        deleted = queue_service.delete_item(queue_item_id)
-        if not deleted:
-            return jsonify({"error": "Queue item not found"}), 404
-        playback_controller.reconcile_state()
+        with playback_controller.lock:
+            deleted = queue_service.delete_item(queue_item_id)
+            if not deleted:
+                return jsonify({"error": "Queue item not found"}), 404
+            playback_controller.reconcile_state()
         playback_controller.wake_event.set()
         return jsonify({"success": True})
 
@@ -53,7 +86,6 @@ def create_queue_blueprint(queue_service, playback_controller):
             result = queue_service.reorder(ordered_ids)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
-        playback_controller.reconcile_state()
         playback_controller.wake_event.set()
         return jsonify(result)
 
@@ -64,7 +96,6 @@ def create_queue_blueprint(queue_service, playback_controller):
             result = queue_service.sort(data.get("sort_mode", "manual"))
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
-        playback_controller.reconcile_state()
         playback_controller.wake_event.set()
         return jsonify(result)
 

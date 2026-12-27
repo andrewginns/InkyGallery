@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   AlertTriangle,
   Image as ImageIcon,
@@ -19,6 +19,7 @@ import { usePlaybackPolling } from '@/hooks/usePlaybackPolling';
 import { useQueueActions } from '@/hooks/useQueueActions';
 import { useSettingsActions } from '@/hooks/useSettingsActions';
 import { useTheme } from '@/hooks/useTheme';
+import { nextPlayback, previousPlayback, rerenderActivePlayback } from '@/lib/api';
 
 type TabId = 'now-playing' | 'library' | 'queue' | 'settings';
 
@@ -30,14 +31,16 @@ const tabs: { id: TabId; label: string; icon: typeof MonitorPlay }[] = [
 ];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<TabId>('now-playing');
+  const [{ activeTab, previousTab }, setTabs] = useState<{ activeTab: TabId; previousTab: TabId }>({
+    activeTab: 'now-playing', previousTab: 'now-playing',
+  });
+  const setActiveTab = (next: TabId) =>
+    setTabs((tabs) => tabs.activeTab === next ? tabs : { activeTab: next, previousTab: tabs.activeTab });
   const [isRenderingToDevice, setIsRenderingToDevice] = useState(false);
-  const previousTabRef = useRef<TabId>('now-playing');
-  const { busyMessage, errorMessage, setErrorMessage, runAction } = useActionState();
+  const { busyMessage, writing, errorMessage, setErrorMessage, runAction } = useActionState();
   const { themePreference, resolvedTheme, setThemePreference } = useTheme();
   const {
     assets,
-    setAssets,
     queue,
     setQueue,
     playbackState,
@@ -49,17 +52,19 @@ export default function App() {
     displayStatus,
     setDisplayStatus,
     loading,
+    syncError,
     replaceAssetInState,
     refreshPlaybackAndDisplay,
-  } = useBootstrap({ setErrorMessage });
+  } = useBootstrap();
 
   usePlaybackPolling({
-    enabled: !loading,
+    enabled: !loading && !busyMessage && !isRenderingToDevice,
     refreshPlaybackAndDisplay,
   });
 
   const {
     handlePreviewQueueItem,
+    handleCancelPreview,
     handlePause,
     handleResume,
     handleApply,
@@ -87,8 +92,6 @@ export default function App() {
     deviceSettings,
     playbackState,
     setActiveTab,
-    setAssets,
-    setQueue,
     replaceAssetInState,
     refreshPlaybackAndDisplay,
     runAction,
@@ -121,6 +124,8 @@ export default function App() {
     runAction,
   });
 
+  const refreshing = isRenderingToDevice || Boolean(displayStatus?.hardware.refreshing);
+  const isWriting = refreshing || writing;
   const hardwareWarning =
     displayStatus?.hardware.hardware_enabled && !displayStatus.hardware.hardware_ready
       ? displayStatus.hardware.init_error || 'Inky hardware is attached but not ready.'
@@ -133,7 +138,7 @@ export default function App() {
     settings: 'Settings',
   }[activeTab];
 
-  const previousTabIndex = tabs.findIndex((tab) => tab.id === previousTabRef.current);
+  const previousTabIndex = tabs.findIndex((tab) => tab.id === previousTab);
   const activeTabIndex = tabs.findIndex((tab) => tab.id === activeTab);
   const pageTransitionClass =
     activeTabIndex === previousTabIndex
@@ -142,27 +147,34 @@ export default function App() {
       ? 'animate-page-slide-left'
       : 'animate-page-slide-right';
 
-  useEffect(() => {
-    previousTabRef.current = activeTab;
-  }, [activeTab]);
-
   const activeTabContent = (() => {
     switch (activeTab) {
       case 'now-playing':
         return (
           <NowPlaying
+            availableModes={displayStatus?.hardware.dither_modes}
             playbackState={playbackState}
             playbackSettings={playbackSettings}
             deviceSettings={deviceSettings}
             queue={queue}
             assets={assets}
+            onStart={() => runAction('Rendering to device…', async () => {
+              await nextPlayback();
+              await refreshPlaybackAndDisplay();
+            }, { writesDisplay: true })}
+            onPrevious={() => runAction('Rendering to device…', async () => {
+              await previousPlayback();
+              await refreshPlaybackAndDisplay();
+            }, { writesDisplay: true })}
             onPause={handlePause}
             onResume={handleResume}
             onApply={handleApply}
             onPreviewQueueItem={handlePreviewQueueItem}
+            onCancelPreview={handleCancelPreview}
             onSaveCrop={handleSaveAssetCrop}
             onSaveCropAndApply={handleSaveAssetCropAndApply}
-            isRendering={isRenderingToDevice}
+            isRendering={isWriting}
+            busy={Boolean(busyMessage) || refreshing}
           />
         );
       case 'library':
@@ -177,13 +189,16 @@ export default function App() {
             onSaveCaption={handleSaveCaption}
             onSaveCrop={handleSaveAssetCrop}
             onDelete={handleDeleteAssets}
-            busy={Boolean(busyMessage)}
+            busy={Boolean(busyMessage) || refreshing}
+            errorMessage={errorMessage}
           />
         );
       case 'queue':
         return (
           <QueueView
             queue={queue}
+            busy={Boolean(busyMessage) || refreshing}
+            errorMessage={errorMessage}
             playbackState={playbackState}
             defaultTimeout={playbackSettings.default_timeout_seconds}
             sortMode={playbackSettings.queue_sort_mode}
@@ -197,10 +212,15 @@ export default function App() {
       case 'settings':
         return (
           <SettingsView
+            displayStatus={displayStatus}
+            onRefresh={() => runAction('Refreshing the current photo…', async () => {
+              await rerenderActivePlayback(playbackState, true);
+              await refreshPlaybackAndDisplay();
+            }, { writesDisplay: true })}
             deviceSettings={deviceSettings}
             playbackSettings={playbackSettings}
             onSave={handleSaveSettings}
-            saving={Boolean(busyMessage)}
+            saving={Boolean(busyMessage) || refreshing}
             themePreference={themePreference}
             resolvedTheme={resolvedTheme}
             onThemePreferenceChange={setThemePreference}
@@ -218,20 +238,27 @@ export default function App() {
           </div>
           <h1 className="text-lg font-bold tracking-tight">{pageTitle}</h1>
         </div>
-        {activeTab === 'now-playing' && playbackState.mode === 'displaying' && !isRenderingToDevice && (
-          <div className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-live-pulse" />
-            <span className="font-medium">Live</span>
-          </div>
-        )}
+        {syncError ? (
+          <button className="px-3 py-2 text-sm font-medium text-destructive" onClick={refreshPlaybackAndDisplay}>
+            Retry connection
+          </button>
+        ) : activeTab === 'now-playing' && displayStatus?.hardware.dither_modes?.length ? (
+          <span className="text-xs font-medium text-muted-foreground">Spectra 6 · 7.3″</span>
+        ) : null}
       </header>
 
-      {(errorMessage || hardwareWarning || (busyMessage && !isRenderingToDevice)) && (
+      {syncError && (
+        <p className="px-4 py-2 text-sm text-destructive" role="status">
+          {displayStatus ? 'Connection lost. Showing the last known state.' : 'Waiting for the frame. Check your Wi-Fi.'}
+        </p>
+      )}
+      {(errorMessage || hardwareWarning || (busyMessage && !isWriting)) && (
         <div className="px-4 pt-2 flex-shrink-0">
           {errorMessage && (
-            <div className="rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-start gap-2">
+            <div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
-              <span>{errorMessage}</span>
+              <span className="min-w-0 flex-1 break-words">{errorMessage}</span>
+              <button className="py-1 underline" onClick={() => setErrorMessage(null)}>Dismiss</button>
             </div>
           )}
           {!errorMessage && hardwareWarning && (
@@ -240,7 +267,7 @@ export default function App() {
               <span>{hardwareWarning}</span>
             </div>
           )}
-          {!errorMessage && !hardwareWarning && busyMessage && !isRenderingToDevice && (
+          {!errorMessage && !hardwareWarning && busyMessage && !isWriting && (
             <div className="rounded-xl border border-border/60 bg-card px-3 py-2 text-sm text-muted-foreground flex items-center gap-2">
               <LoaderCircle className="w-4 h-4 animate-spin flex-shrink-0" />
               <span>{busyMessage}</span>
@@ -250,10 +277,10 @@ export default function App() {
       )}
 
       <main className="flex-1 min-h-0 overflow-hidden">
-        {loading ? (
+        {loading || (syncError && !displayStatus) ? (
           <div className="h-full flex flex-col items-center justify-center gap-3 text-muted-foreground">
             <LoaderCircle className="w-6 h-6 animate-spin" />
-            <p className="text-sm">Loading library and playback state…</p>
+            <p className="text-sm">{syncError ? 'Reconnecting…' : 'Loading library and playback state…'}</p>
           </div>
         ) : (
           <div
@@ -267,7 +294,7 @@ export default function App() {
 
       <nav
         className="flex-shrink-0 border-t border-border/60 bg-background/95 backdrop-blur-lg safe-bottom"
-        id="bottom-nav"
+        id="bottom-nav" aria-label="Main navigation"
       >
         <div className="flex items-stretch">
           {tabs.map((tab) => {
@@ -277,6 +304,7 @@ export default function App() {
             return (
               <button
                 key={tab.id}
+                aria-current={isActive ? 'page' : undefined}
                 onClick={() => setActiveTab(tab.id)}
                 className={`flex-1 flex flex-col items-center gap-0.5 py-2 pt-2.5 transition-colors relative ${
                   isActive ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
@@ -289,7 +317,7 @@ export default function App() {
                 <div className="relative">
                   <Icon className="w-5 h-5" />
                   {queueBadge && (
-                    <span className="absolute -top-1 -right-2 min-w-[14px] h-[14px] rounded-full bg-primary text-primary-foreground text-[9px] font-bold flex items-center justify-center px-0.5">
+                    <span className="absolute -top-1 -right-2 min-w-[14px] h-[14px] rounded-full bg-primary text-primary-foreground text-[10px] font-bold flex items-center justify-center px-0.5">
                       {queueBadge}
                     </span>
                   )}

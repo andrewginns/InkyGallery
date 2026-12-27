@@ -1,4 +1,8 @@
+import io
+
 from flask import Blueprint, current_app, jsonify, request, send_file
+
+from api.selection import expected_selection
 
 
 def create_device_blueprint(device_settings_service, playback_controller, media_store):
@@ -20,9 +24,13 @@ def create_device_blueprint(device_settings_service, playback_controller, media_
 
     @blueprint.patch("/api/settings")
     def patch_app_settings():
+        with device_settings_service.lock:
+            return save_combined_settings()
+
+    def save_combined_settings():
         data = request.get_json(force=True, silent=True) or {}
-        device_updates = data.get("device_settings") or {}
-        playback_updates = data.get("playback_settings") or {}
+        device_updates = data.get("device_settings", {})
+        playback_updates = data.get("playback_settings", {})
         if not isinstance(device_updates, dict) or not isinstance(playback_updates, dict):
             return jsonify({"error": "device_settings and playback_settings must be objects"}), 400
 
@@ -35,11 +43,14 @@ def create_device_blueprint(device_settings_service, playback_controller, media_
 
         previous_device_settings = device_settings_service.get_settings()
         try:
-            device_settings_service.save_settings(prepared_device_settings)
-            saved_playback_settings = playback_controller.commit_prepared_settings(prepared_playback_settings)
+            if device_updates:
+                device_settings_service.save_settings(prepared_device_settings)
+            saved_playback_settings = (playback_controller.commit_prepared_settings(prepared_playback_settings)
+                                       if playback_updates else playback_controller.playback_repo.get_settings())
         except Exception:
             try:
-                device_settings_service.save_settings(previous_device_settings)
+                if device_updates:
+                    device_settings_service.save_settings(previous_device_settings)
             except Exception:  # pragma: no cover - rollback failure is logged and surfaced by the outer error
                 current_app.logger.exception("Failed to roll back device settings after combined settings save failure")
             current_app.logger.exception("Combined settings save failed")
@@ -57,6 +68,26 @@ def create_device_blueprint(device_settings_service, playback_controller, media_
     @blueprint.get("/api/display/status")
     def display_status():
         return jsonify(playback_controller.get_display_status())
+
+    @blueprint.post("/api/display/preview")
+    def preview_display():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or set(data) - {"image_settings", "inverted_image", "expected"}:
+            return jsonify({"error": "Expected image settings only"}), 400
+        try:
+            target = expected_selection(data)
+            updates = {key: value for key, value in data.items() if key != "expected"}
+            preview = playback_controller.simulate(updates, expected=target)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except RuntimeError as exc:
+            return jsonify({"error": str(exc)}), 503
+        stream = io.BytesIO()
+        preview.save(stream, "PNG", bits=4)
+        stream.seek(0)
+        response = send_file(stream, mimetype="image/png")
+        response.cache_control.no_store = True
+        return response
 
     @blueprint.get("/api/current-image")
     def get_current_image():

@@ -1,7 +1,5 @@
 import io
-import os
 import sys
-import shutil
 from pathlib import Path
 
 import pytest
@@ -15,31 +13,12 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 
-def _remove_path(path: Path):
-    if path.is_symlink() or path.is_file():
-        path.unlink()
-    elif path.is_dir():
-        shutil.rmtree(path)
-
-
 @pytest.fixture(autouse=True)
-def isolated_runtime_state(monkeypatch):
+def isolated_runtime_state(monkeypatch, tmp_path):
     monkeypatch.setenv("INKY_SKIP_HARDWARE", "1")
-
-    targets = [
-        SRC_DIR / "config" / "device.json",
-        SRC_DIR / "data",
-        SRC_DIR / "static" / "images" / "current_image.png",
-    ]
-    for target in targets:
-        if target.exists():
-            _remove_path(target)
-
-    yield
-
-    for target in targets:
-        if target.exists():
-            _remove_path(target)
+    monkeypatch.setenv("INKYGALLERY_DEVICE_CONFIG_PATH", str(tmp_path / "device.json"))
+    monkeypatch.setenv("INKYGALLERY_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("INKYGALLERY_CURRENT_IMAGE_PATH", str(tmp_path / "current.png"))
 
 
 @pytest.fixture

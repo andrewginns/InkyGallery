@@ -27,7 +27,7 @@ This is the operational home screen.
 
 It currently supports:
 
-- a compact portrait preview of the selected image
+- a fitted portrait preview showing the queue crop or background
 - a clear distinction between:
   - the live image on the device
   - a queued image being previewed in the UI
@@ -38,12 +38,14 @@ It currently supports:
 - `Apply` only when the selected image is not yet live
 - pause and resume playback
 - tap-to-expand on the main image for a larger detail view
-- crop editing from the image overlay for both previewed and live images
+- direct Previous and Next buttons with a fixed playback bar
+- crop editing below the image or from its detail view for Cover items
+- optional split-screen ink simulation with 3× detail
 
 Important semantics the UI must preserve:
 
 - Preview is non-rendering.
-- Apply triggers a real device render.
+- Apply sends the selected image to the renderer. Unchanged ink patterns can skip a physical refresh.
 - Returning to the already-live queue item should clear preview state.
 - Render feedback should stay subtle and in-context on the image, not through large layout-shifting banners.
 
@@ -84,7 +86,7 @@ It currently supports:
 - seeing which item is live
 - seeing which item is previewed
 - enabled/disabled state per item
-- manual reordering
+- a visible item menu with Move up, Move down, settings and removal
 - remove from queue
 - per-item settings in a bottom sheet
 - per-item timeout override
@@ -119,7 +121,9 @@ It currently supports:
   - timezone
   - time format
   - log system stats
-  - image enhancement settings
+  - image enhancement settings and available dither presets
+  - read-only ink comparison using the unsaved slider values
+  - forced redraw of the live image independently of preview or queue position
 
 Preserved device image defaults:
 
@@ -128,6 +132,7 @@ Preserved device image defaults:
 - `sharpness: 1.0`
 - `saturation: 1.0`
 - `inky_saturation: 0.5`
+- `dither_mode: photo` on Spectra 6
 
 ## Crop Editing
 
@@ -135,12 +140,12 @@ Crop editing is part of the shipped product and should be treated as a first-cla
 
 Current behavior:
 
-- available from the image overlay in Now Playing
+- available below the image and from its detail view in Now Playing
 - available from the asset detail dialog in Library
 - opens a full-screen mobile dialog
 - shows a portrait crop viewport matching the device preview
-- supports drag-to-reposition
-- supports zoom
+- supports dragging and arrow keys for positioning, with Shift for larger steps
+- supports up to 6× zoom, including panoramas
 - supports reset
 - supports `Save crop`
 - supports `Save & Apply` when the user is editing an image they want to send live

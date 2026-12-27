@@ -1,13 +1,13 @@
 import type { Dispatch, SetStateAction } from 'react';
 import { updateAppSettings } from '@/lib/api';
-import type { DeviceSettings, DisplayStatus, PlaybackSettings } from '@/data/types';
+import type { DevicePatch, DeviceSettings, DisplayStatus, PlaybackSettings } from '@/data/types';
 
 interface UseSettingsActionsOptions {
   setDeviceSettings: Dispatch<SetStateAction<DeviceSettings>>;
   setPlaybackSettings: Dispatch<SetStateAction<PlaybackSettings>>;
   setDisplayStatus: Dispatch<SetStateAction<DisplayStatus | null>>;
   refreshPlaybackAndDisplay: () => Promise<void>;
-  runAction: (message: string, action: () => Promise<void>) => Promise<void>;
+  runAction: (message: string, action: () => Promise<void>) => Promise<boolean>;
 }
 
 export function useSettingsActions({
@@ -17,12 +17,13 @@ export function useSettingsActions({
   refreshPlaybackAndDisplay,
   runAction,
 }: UseSettingsActionsOptions) {
-  const handleSaveSettings = (nextDeviceSettings: DeviceSettings, nextPlaybackSettings: PlaybackSettings) =>
+  const handleSaveSettings = (nextDeviceSettings: DevicePatch, nextPlaybackSettings: Partial<PlaybackSettings>, onSaved: () => void) =>
     runAction('Saving settings…', async () => {
       const result = await updateAppSettings(nextDeviceSettings, nextPlaybackSettings);
       setDeviceSettings(result.device_settings);
       setPlaybackSettings(result.playback_settings);
       setDisplayStatus(result.display_status);
+      onSaved();
       await refreshPlaybackAndDisplay();
     });
 

@@ -4,6 +4,7 @@ import logging.config
 import logging
 import os
 import socket
+import uuid
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -29,7 +30,7 @@ from repositories.queue_repo import QueueRepository
 from services.asset_service import AssetService
 from services.device_settings_service import DeviceSettingsService
 from services.display_service import DisplayService
-from services.playback_controller import PlaybackController
+from services.playback_controller import PlaybackController, SelectionChanged
 from services.queue_service import QueueService
 from storage.database import Database
 from storage.media_store import MediaStore
@@ -145,7 +146,7 @@ def create_app():
     display_manager = DisplayManager(device_settings_service, media_store.current_image_path)
     display_service = DisplayService(media_store, assets_repo, device_settings_service, display_manager)
     asset_service = AssetService(assets_repo, queue_repo, media_store, device_settings_service)
-    queue_service = QueueService(queue_repo, assets_repo)
+    queue_service = QueueService(queue_repo, assets_repo, playback_repo)
     playback_controller = PlaybackController(playback_repo, queue_repo, display_service, queue_service=queue_service)
 
     app.register_blueprint(create_assets_blueprint(asset_service, playback_controller))
@@ -179,6 +180,40 @@ def create_app():
                 return jsonify({"error": "Cross-site browser requests are not allowed"}), 403
         return None
 
+    @app.before_request
+    def require_api_object():
+        if (request.path.startswith("/api/") and request.method in {"POST", "PATCH", "PUT"}
+                and request.content_length and request.endpoint != "assets_api.upload_assets"
+                and not isinstance(request.get_json(force=True, silent=True), dict)):
+            return jsonify({"error": "Expected a JSON object"}), 400
+
+    # The service has one process. Issue a new revision on restart or a
+    # successful edit so other phones know when to reload the catalogue.
+    app.extensions["catalog_revision"] = uuid.uuid4().hex
+
+    @app.after_request
+    def track_library_edits(response):
+        if (request.method in {"POST", "PATCH", "PUT", "DELETE"} and 200 <= response.status_code < 300
+                and request.blueprint in {"assets_api", "queue_api"}):
+            app.extensions["catalog_revision"] = uuid.uuid4().hex
+        return response
+
+    @app.get("/api/snapshot")
+    def snapshot():
+        """Read playback, display status and device settings in one request."""
+        revision = app.extensions["catalog_revision"]
+        with database.connection() as conn:
+            conn.execute("BEGIN")
+            playback = playback_controller.get_payload()
+            device = device_settings_service.get_settings()
+            status = playback_controller.get_display_status(playback, device)
+        response = jsonify({
+            "playback": playback, "display_status": status,
+            "device_settings": device, "catalog_revision": revision,
+        })
+        response.cache_control.no_store = True
+        return response
+
     @app.get("/health")
     def health():
         response = {"ok": True}
@@ -196,6 +231,10 @@ def create_app():
                 }
             )
         return response
+
+    @app.errorhandler(SelectionChanged)
+    def selection_changed(error):
+        return jsonify({"error": str(error)}), 409
 
     @app.errorhandler(RequestEntityTooLarge)
     def handle_request_entity_too_large(error):

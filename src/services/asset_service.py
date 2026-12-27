@@ -3,12 +3,15 @@ import io
 import math
 import mimetypes
 import os
+import tempfile
+import threading
 import uuid
 import warnings
 from pathlib import Path
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, UnidentifiedImageError
 
+from utils.photo import normalize_photo
 from utils.timestamps import utcnow_iso
 
 
@@ -22,73 +25,57 @@ class AssetService:
         self.queue_repo = queue_repo
         self.media_store = media_store
         self.device_settings_service = device_settings_service
+        self._upload_lock = threading.Lock()
 
     def ingest_uploads(self, files, duplicate_policy="reject", auto_add_to_queue=False):
+        # One decoded original at a time, including across simultaneous uploads.
+        # Validate the entire batch before writing any library or queue records.
+        with self._upload_lock, tempfile.TemporaryDirectory(dir=self.media_store.originals_dir) as tmp:
+            return self._ingest_batch(files, duplicate_policy, auto_add_to_queue, Path(tmp))
+
+    def _ingest_batch(self, files, duplicate_policy, auto_add_to_queue, staging):
         prepared_uploads, duplicates = self._prepare_uploads(
             files,
+            staging,
             duplicate_policy=duplicate_policy,
             auto_add_to_queue=auto_add_to_queue,
         )
 
-        created_asset_ids: list[str] = []
-        created_queue_item_ids: list[str] = []
-        created: list[dict] = []
-
+        published = []
         try:
-            for prepared in prepared_uploads:
-                now = utcnow_iso()
-                if prepared["kind"] == "reuse_existing":
-                    asset_id = prepared["asset"]["id"]
-                    if prepared["auto_add_to_queue"]:
-                        queue_item = self.queue_repo.append_item(
-                            {
-                                "id": uuid.uuid4().hex,
-                                "asset_id": asset_id,
-                                "enabled": True,
-                                "timeout_seconds_override": None,
-                                "fit_mode": "cover",
-                                "background_mode": "blur",
-                                "background_color": None,
-                                "created_at": now,
-                                "updated_at": now,
-                            }
-                        )
-                        created_queue_item_ids.append(queue_item["id"])
-                    created.append(self.assets_repo.get_asset(asset_id))
-                    continue
-
-                asset_id = prepared["asset_id"]
-                created_asset_ids.append(asset_id)
-                stored_name, _ = self.media_store.save_original_bytes(
-                    asset_id,
-                    prepared["stored_name"],
-                    prepared["normalized_payload"],
-                )
-                asset = self.assets_repo.create_asset(
-                    {
-                        "id": asset_id,
-                        "filename_original": prepared["filename_original"],
-                        "filename_stored": stored_name,
-                        "mime_type": prepared["stored_mime_type"],
-                        "extension": prepared["stored_extension"],
-                        "checksum_sha256": prepared["checksum_sha256"],
-                        "width": prepared["image"].size[0],
-                        "height": prepared["image"].size[1],
-                        "file_size_bytes": len(prepared["normalized_payload"]),
-                        "favorite": False,
-                        "caption": None,
-                        "source_type": "upload",
-                        "created_at": now,
-                        "updated_at": now,
-                        "deleted_at": None,
-                    }
-                )
-                self._create_thumbnail(asset_id, prepared["image"].copy(), "thumbnail_sm", "sm.webp", 256)
-                self._create_thumbnail(asset_id, prepared["image"].copy(), "thumbnail_md", "md.webp", 768)
-
-                if prepared["auto_add_to_queue"]:
-                    queue_item = self.queue_repo.append_item(
-                        {
+            # Validate and encode outside the transaction. Commit the entire
+            # batch, including thumbnails and queue changes, in one SQLite sync.
+            with self.assets_repo.database.connection(write=True):
+                created = []
+                for item in prepared_uploads:
+                    now = utcnow_iso()
+                    if item["kind"] == "reuse_existing":
+                        asset_id = item["asset"]["id"]
+                    else:
+                        asset_id = item["asset_id"]
+                        (staging / asset_id).rename(self.media_store.original_dir(asset_id))
+                        published.append(asset_id)
+                        self.assets_repo.create_asset({
+                            "id": asset_id,
+                            "filename_original": item["filename_original"],
+                            "filename_stored": item["stored_name"],
+                            "mime_type": item["stored_mime_type"],
+                            "extension": item["stored_extension"],
+                            "checksum_sha256": item["checksum_sha256"],
+                            "width": item["size"][0],
+                            "height": item["size"][1],
+                            "file_size_bytes": item["file_size_bytes"],
+                            "favorite": False,
+                            "caption": None,
+                            "source_type": "upload",
+                            "created_at": now,
+                            "updated_at": now,
+                            "deleted_at": None,
+                        })
+                        for kind, name, size, data in item["thumbnails"]:
+                            self._create_thumbnail(asset_id, kind, name, size, data)
+                    if item["auto_add_to_queue"]:
+                        self.queue_repo.append_item({
                             "id": uuid.uuid4().hex,
                             "asset_id": asset_id,
                             "enabled": True,
@@ -98,40 +85,38 @@ class AssetService:
                             "background_color": None,
                             "created_at": now,
                             "updated_at": now,
-                        }
-                    )
-                    created_queue_item_ids.append(queue_item["id"])
-                created.append(asset)
+                        })
+                    created.append(self.serialize_asset(asset_id))
         except Exception:
-            for queue_item_id in reversed(created_queue_item_ids):
-                self.queue_repo.delete_item(queue_item_id)
-            for asset_id in reversed(created_asset_ids):
-                self.assets_repo.delete_asset(asset_id)
+            for asset_id in published:
                 self.media_store.delete_asset_files(asset_id)
             raise
+        return {"created": created, "duplicates": duplicates}
 
-        return {"created": [self.serialize_asset(asset["id"]) for asset in created], "duplicates": duplicates}
-
-    def _create_thumbnail(self, asset_id: str, image: Image.Image, kind: str, filename: str, max_dim: int):
-        image.thumbnail((max_dim, max_dim))
-        payload_buffer = io.BytesIO()
-        image.save(payload_buffer, format="WEBP")
-        path = self.media_store.save_variant_bytes(asset_id, filename, payload_buffer.getvalue())
+    def _create_thumbnail(self, asset_id, kind, filename, size, data):
+        path = self.media_store.save_variant_bytes(asset_id, filename, data)
         self.assets_repo.create_variant(
             {
                 "id": uuid.uuid4().hex,
                 "asset_id": asset_id,
                 "kind": kind,
                 "path": str(path),
-                "width": image.size[0],
-                "height": image.size[1],
+                "width": size[0],
+                "height": size[1],
                 "created_at": utcnow_iso(),
             }
         )
 
     def list_assets(self, q=None, sort="uploaded_newest", favorite=None, limit=50, cursor=0):
-        items, next_cursor = self.assets_repo.list_assets(q=q, sort=sort, favorite=favorite, limit=limit, cursor=cursor)
-        return {"items": [self.serialize_asset(item["id"]) for item in items], "next_cursor": next_cursor}
+        with self.assets_repo.database.connection() as conn:
+            if not conn.in_transaction:
+                conn.execute("BEGIN")
+            items, next_cursor = self.assets_repo.list_assets(q=q, sort=sort, favorite=favorite, limit=limit, cursor=cursor)
+            thumbs, crops = self.assets_repo.page_metadata(items)
+        return {
+            "items": [self._serialize_asset(a, thumbs.get(a["id"], ()), crops.get(a["id"])) for a in items],
+            "next_cursor": next_cursor,
+        }
 
     def serialize_asset(self, asset_id: str):
         asset = self.assets_repo.get_asset(asset_id)
@@ -140,6 +125,10 @@ class AssetService:
         variants = self.assets_repo.list_variants(asset_id)
         thumbnails = {variant["kind"]: variant for variant in variants}
         crop_profile = self.assets_repo.get_crop_profile(asset_id)
+        return self._serialize_asset(asset, thumbnails, crop_profile)
+
+    def _serialize_asset(self, asset, thumbnails, crop_profile):
+        asset_id = asset["id"]
         source_extension = os.path.splitext(asset["filename_original"])[1].replace(".", "").lower()
         stored_extension = os.path.splitext(asset["filename_stored"])[1].replace(".", "").lower()
         stored_mime_type = mimetypes.guess_type(asset["filename_stored"])[0] or asset["mime_type"]
@@ -169,7 +158,7 @@ class AssetService:
             "crop_profile": self._serialize_crop_profile(crop_profile),
         }
 
-    def _prepare_uploads(self, files, duplicate_policy="reject", auto_add_to_queue=False):
+    def _prepare_uploads(self, files, staging, duplicate_policy="reject", auto_add_to_queue=False):
         prepared_uploads = []
         duplicates = []
         batch_checksum_map: dict[str, dict] = {}
@@ -208,29 +197,14 @@ class AssetService:
                     )
                     continue
 
-            image = self._load_image(filename, payload)
-            stored_name = f"original.{extension}"
-            buffer = io.BytesIO()
-            save_format = image.format or extension.upper()
-            if save_format == "JPG":
-                save_format = "JPEG"
-            if save_format in {"HEIC", "HEIF"}:
-                save_format = "PNG"
-                stored_name = "original.png"
-            image.save(buffer, format=save_format)
-            normalized_payload = buffer.getvalue()
-            stored_extension = os.path.splitext(stored_name)[1].replace(".", "").lower()
-            stored_mime_type = mimetypes.guess_type(stored_name)[0] or "application/octet-stream"
+            asset_id = uuid.uuid4().hex
+            staged = self._stage_upload(staging / asset_id, filename, extension, payload)
             prepared = {
                 "kind": "create",
-                "asset_id": uuid.uuid4().hex,
+                "asset_id": asset_id,
                 "filename_original": filename,
-                "stored_name": stored_name,
-                "stored_extension": stored_extension or extension,
-                "stored_mime_type": stored_mime_type,
                 "checksum_sha256": checksum,
-                "normalized_payload": normalized_payload,
-                "image": image,
+                **staged,
                 "auto_add_to_queue": auto_add_to_queue,
                 "id": None,
             }
@@ -241,11 +215,46 @@ class AssetService:
 
         return prepared_uploads, duplicates
 
+    def _stage_upload(self, directory, filename, extension, payload):
+        directory.mkdir(mode=0o700)
+        # No route serves this private original. Preserve EXIF and ICC for
+        # decoding without another lossy JPEG generation on the display.
+        (directory / "source").write_bytes(payload)
+        with self.media_store.full_size_image, self._load_image(filename, payload) as image:
+            size = image.size
+            if extension in {"heic", "heif"}:
+                extension = "png"
+            fmt = "JPEG" if extension in {"jpeg", "jpg"} else extension.upper()
+            stored_name = f"original.{extension}"
+            path = directory / stored_name
+            if fmt == "JPEG":
+                jpeg = image if image.mode == "RGB" else image.convert("RGB")
+                jpeg.save(path, format=fmt, quality=92)
+            else:
+                image.save(path, format=fmt)
+            thumbnails = []
+            for label, limit in (("md", 768), ("sm", 256)):
+                image.thumbnail((limit, limit))
+                with io.BytesIO() as encoded:
+                    image.save(encoded, format="WEBP")
+                    thumbnails.append((f"thumbnail_{label}", f"{label}.webp", image.size, encoded.getvalue()))
+            return {
+                "size": size, "stored_name": stored_name, "stored_extension": extension,
+                "stored_mime_type": mimetypes.guess_type(stored_name)[0] or "application/octet-stream",
+                "file_size_bytes": path.stat().st_size, "thumbnails": thumbnails,
+            }
+
     def update_asset(self, asset_id: str, updates: dict):
+        if not isinstance(updates, dict) or set(updates) - {"caption", "favorite"}:
+            raise ValueError("Expected caption or favorite")
         safe_updates = {}
         if "caption" in updates:
+            if updates["caption"] is not None and not isinstance(updates["caption"], str):
+                raise ValueError("Caption must be text or null")
             safe_updates["caption"] = updates["caption"]
         if "favorite" in updates:
+            if not isinstance(updates["favorite"], bool):
+                raise ValueError("Favorite must be a boolean")
             safe_updates["favorite"] = int(bool(updates["favorite"]))
         safe_updates["updated_at"] = utcnow_iso()
         asset = self.assets_repo.update_asset(asset_id, safe_updates)
@@ -254,9 +263,18 @@ class AssetService:
         return self.serialize_asset(asset_id)
 
     def delete_assets(self, asset_ids: list[str]):
-        for asset_id in asset_ids:
-            self.queue_repo.clear_asset_references(asset_id)
-            self.assets_repo.delete_asset(asset_id)
+        if not asset_ids or not all(isinstance(key, str) and key.replace("-", "").replace("_", "").isalnum()
+                                    for key in asset_ids):
+            raise ValueError("Invalid asset ids")
+        keys = list(dict.fromkeys(asset_ids))
+        with self.assets_repo.database.connection(write=True):
+            if not all(self.assets_repo.get_asset(key) for key in keys):
+                raise ValueError("One or more selected assets no longer exist")
+            # Foreign keys remove queue, crop and thumbnail rows atomically.
+            for asset_id in keys:
+                self.assets_repo.delete_asset(asset_id)
+            self.queue_repo.normalize_positions()
+        for asset_id in keys:
             self.media_store.delete_asset_files(asset_id)
 
     def get_original_path(self, asset_id: str) -> Path | None:
@@ -327,15 +345,13 @@ class AssetService:
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("error", Image.DecompressionBombWarning)
-                image = Image.open(io.BytesIO(payload))
-                width, height = image.size
-                if width * height > self.MAX_IMAGE_PIXELS:
-                    raise ValueError(
-                        f"Uploaded image '{filename}' exceeds the {self.MAX_IMAGE_PIXELS // 1_000_000} megapixel limit"
-                    )
-                image.load()
-                image = ImageOps.exif_transpose(image)
-                return image
+                with Image.open(io.BytesIO(payload)) as image:
+                    width, height = image.size
+                    if width * height > self.MAX_IMAGE_PIXELS:
+                        raise ValueError(
+                            f"Uploaded image '{filename}' exceeds the {self.MAX_IMAGE_PIXELS // 1_000_000} megapixel limit"
+                        )
+                    return normalize_photo(image)
         except ValueError:
             raise
         except (UnidentifiedImageError, OSError, Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
@@ -353,6 +369,8 @@ class AssetService:
         }
 
     def _normalize_crop_profile(self, asset: dict, crop_profile: dict):
+        if not isinstance(crop_profile, dict):
+            raise ValueError("Crop profile must be an object")
         required = {"x", "y", "width", "height"}
         missing = required - set(crop_profile.keys())
         if missing:
@@ -367,6 +385,8 @@ class AssetService:
         except (TypeError, ValueError) as exc:
             raise ValueError("Crop profile values must be numeric") from exc
 
+        if not all(math.isfinite(n) for n in (x, y, width, height)):
+            raise ValueError("Crop coordinates must be finite")
         if width <= 0 or height <= 0:
             raise ValueError("Crop width and height must be positive")
         if x < 0 or y < 0:
@@ -374,8 +394,9 @@ class AssetService:
         if x + width > 1.0 + 1e-6 or y + height > 1.0 + 1e-6:
             raise ValueError("Crop profile must stay within the image bounds")
 
-        min_crop_size = 0.05
-        if width < min_crop_size or height < min_crop_size:
+        # At 1× cover, one normalized edge is 1.0. A panorama can already
+        # cover less than 5% on its short crop axis before any zoom.
+        if max(width, height) < 0.05:
             raise ValueError("Crop area is too small")
 
         target_width, target_height = self.device_settings_service.get_resolution()

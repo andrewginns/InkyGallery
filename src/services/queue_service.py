@@ -9,50 +9,44 @@ class QueueService:
     VALID_FIT_MODES = {"cover", "contain"}
     VALID_BACKGROUND_MODES = {"blur", "solid", "none"}
 
-    def __init__(self, queue_repo, assets_repo):
+    def __init__(self, queue_repo, assets_repo, playback_repo):
         self.queue_repo = queue_repo
         self.assets_repo = assets_repo
+        self.playback_repo = playback_repo
 
     def list_queue(self):
         items = self.queue_repo.list_items()
         return {"items": [self._serialize_queue_item(item) for item in items]}
 
     def add_assets(self, asset_ids: list[str], initial_settings: dict | None = None):
-        normalized_settings = self._normalize_queue_updates(initial_settings or {}, partial=False)
-        created = []
-        now = utcnow_iso()
-        for asset_id in asset_ids:
-            if not self.assets_repo.get_asset(asset_id):
-                raise ValueError(f"Asset '{asset_id}' does not exist")
-            created_item = self.queue_repo.append_item(
-                {
-                    "id": uuid.uuid4().hex,
-                    "asset_id": asset_id,
-                    **normalized_settings,
-                    "created_at": now,
-                    "updated_at": now,
-                }
-            )
-            created.append(self._serialize_queue_item(created_item))
-        return {"items": created}
+        normalized = self._normalize_queue_updates({} if initial_settings is None else initial_settings, partial=False)
+        with self.queue_repo.database.connection(write=True):
+            for key in asset_ids:
+                self.require_asset(key)
+            created = [self.queue_repo.append_item(self._new_item(key, normalized)) for key in asset_ids]
+        return {"items": [self._serialize_queue_item(row) for row in created]}
 
-    def insert_asset(self, asset_id: str, position: int, initial_settings: dict | None = None):
-        if not self.assets_repo.get_asset(asset_id):
-            raise ValueError(f"Asset '{asset_id}' does not exist")
+    def require_asset(self, asset_id):
+        if not isinstance(asset_id, str) or not self.assets_repo.get_asset(asset_id):
+            raise ValueError("Selected asset does not exist")
 
-        normalized_settings = self._normalize_queue_updates(initial_settings or {}, partial=False)
+    def prepare_insertion(self, asset_id, initial_settings):
+        self.require_asset(asset_id)
+        options = self._normalize_queue_updates({} if initial_settings is None else initial_settings, partial=False)
+        return self._new_item(asset_id, options)
+
+    @staticmethod
+    def _new_item(asset_id, settings):
         now = utcnow_iso()
-        created_item = self.queue_repo.insert_item_at(
-            position,
-            {
-                "id": uuid.uuid4().hex,
-                "asset_id": asset_id,
-                **normalized_settings,
-                "created_at": now,
-                "updated_at": now,
-            },
-        )
-        return self._serialize_queue_item(created_item)
+        return {
+            "id": uuid.uuid4().hex, "asset_id": asset_id, **settings,
+            "created_at": now, "updated_at": now,
+        }
+
+    def insert_prepared(self, item, after_id):
+        previous = self.queue_repo.get_item(after_id) if after_id else None
+        position = previous["position"] + 1 if previous else 0
+        return self._serialize_queue_item(self.queue_repo.insert_item_at(position, item))
 
     def update_item(self, queue_item_id: str, updates: dict):
         normalized = self._normalize_queue_updates(updates, partial=True)
@@ -63,16 +57,28 @@ class QueueService:
         return self._serialize_queue_item(item)
 
     def delete_item(self, queue_item_id: str):
-        return self.queue_repo.delete_item(queue_item_id)
+        with self.queue_repo.database.connection(write=True):
+            return self.queue_repo.delete_item(queue_item_id)
 
     def reorder(self, ordered_ids: list[str]):
-        self.queue_repo.reorder(ordered_ids)
-        return self.list_queue()
+        if not all(isinstance(key, str) for key in ordered_ids):
+            raise ValueError("Queue identifiers must be strings")
+        with self.queue_repo.database.connection(write=True):
+            self.queue_repo.reorder(ordered_ids)
+            return self._save_order("manual")
+
+    def _save_order(self, mode):
+        settings = self.playback_repo.update_settings({"queue_sort_mode": mode, "updated_at": utcnow_iso()})
+        return {**self.list_queue(), "playback_settings": settings}
 
     def sort(self, sort_mode: str):
+        with self.queue_repo.database.connection(write=True):
+            return self._sort_items(sort_mode)
+
+    def _sort_items(self, sort_mode):
         current_items = self.queue_repo.list_items()
         if sort_mode == "manual":
-            return self.list_queue()
+            return self._save_order(sort_mode)
         if sort_mode == "name_asc":
             ordered = sorted(current_items, key=lambda item: item["filename_original"].lower())
         elif sort_mode == "name_desc":
@@ -84,7 +90,7 @@ class QueueService:
         else:
             raise ValueError("Unsupported sort mode")
         self.queue_repo.reorder([item["id"] for item in ordered])
-        return self.list_queue()
+        return self._save_order(sort_mode)
 
     def _serialize_queue_item(self, item: dict):
         return {
@@ -105,6 +111,8 @@ class QueueService:
         }
 
     def _normalize_queue_updates(self, updates: dict, partial: bool) -> dict:
+        if not isinstance(updates, dict):
+            raise ValueError("Queue settings must be an object")
         normalized = {}
 
         if not partial:
@@ -131,27 +139,31 @@ class QueueService:
             raise ValueError(f"Unsupported queue item fields: {unknown}")
 
         if "enabled" in updates:
-            normalized["enabled"] = int(bool(updates["enabled"]))
+            if type(updates["enabled"]) is not bool:
+                raise ValueError("Enabled must be a boolean")
+            normalized["enabled"] = int(updates["enabled"])
 
         if "timeout_seconds_override" in updates:
             timeout_value = updates["timeout_seconds_override"]
-            if timeout_value is not None and int(timeout_value) <= 0:
+            if timeout_value is not None and (type(timeout_value) is not int or not 1 <= timeout_value <= 2**31-1):
                 raise ValueError("timeout_seconds_override must be null or a positive integer")
             normalized["timeout_seconds_override"] = None if timeout_value is None else int(timeout_value)
 
         if "fit_mode" in updates:
-            if updates["fit_mode"] not in self.VALID_FIT_MODES:
+            if not isinstance(updates["fit_mode"], str) or updates["fit_mode"] not in self.VALID_FIT_MODES:
                 raise ValueError("fit_mode must be one of: cover, contain")
             normalized["fit_mode"] = updates["fit_mode"]
 
         if "background_mode" in updates:
-            if updates["background_mode"] not in self.VALID_BACKGROUND_MODES:
+            if not isinstance(updates["background_mode"], str) or updates["background_mode"] not in self.VALID_BACKGROUND_MODES:
                 raise ValueError("background_mode must be one of: blur, solid, none")
             normalized["background_mode"] = updates["background_mode"]
 
         if "background_color" in updates:
             background_color = updates["background_color"]
             if background_color is not None:
+                if not isinstance(background_color, str):
+                    raise ValueError("Expected a CSS colour")
                 try:
                     ImageColor.getcolor(background_color, "RGB")
                 except ValueError as exc:
