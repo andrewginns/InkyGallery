@@ -1,36 +1,55 @@
 # InkyGallery
 
-InkyGallery is a local-network image library and playback controller for the [Pimoroni Inky Impression](https://shop.pimoroni.com/products/inky-impression?variant=55186435244411) e-ink display. It gives you a mobile-first web UI for uploads, queue management, preview/apply flows, persistent crop editing, and device tuning. The webapp ships with full PWA support, including an installable manifest, homescreen icons, standalone display mode, and a service-worker-cached app shell.
+InkyGallery is a photo library and slideshow controller for the [Pimoroni Inky Impression](https://shop.pimoroni.com/products/inky-impression?variant=55186435244411). Use your phone to upload photos, choose crops, arrange the queue and control the frame over your local network.
 
-![InkyGallery UI showcase](docs/readme/showcase.png)
+![Now Playing, Library, Queue and Settings in the mobile web app](docs/readme/showcase.png)
 
-The repo includes:
+## Try it without a display
 
-- a Python backend for assets, queueing, playback state, crop persistence, device settings, and Inky rendering
-- a React/Vite frontend served by the backend as a single app
-- concise current-state docs in [`docs/`](docs/)
-
-## Run
-
-Local development without hardware:
+The repository includes a built web app. With Python 3.11 or newer and [uv](https://docs.astral.sh/uv/), run the simulator from the project root.
 
 ```bash
-uv sync
-cd inky-gallery-ui && pnpm install && pnpm build
-cd ..
-INKY_SKIP_HARDWARE=1 uv run python run.py
+INKY_SKIP_HARDWARE=1 uv run --locked --extra photos python run.py
 ```
 
-On a real Inky device, see the [Spectra 6 rendering guide](docs/spectra6.md) for the photo presets, previews and hardware diagnostics.
+Open [Gallery on this computer](http://localhost:8080/). Start in **Library → Upload**, then choose **Start slideshow**. Selecting a thumbnail previews it. **Apply** sends it to the frame. **Back to live** leaves the timer alone.
+
+## Run on a Raspberry Pi
+
+Enable the interfaces required by your Inky display, then install the driver and photo presets. Use one Gallery process for the panel. Stop any other display controller before starting it.
 
 ```bash
-uv sync --extra hardware --extra photos
-cd inky-gallery-ui && pnpm install && pnpm build
-cd ..
-uv run python run.py
+uv sync --locked --extra hardware --extra photos
+.venv/bin/python -m waitress --listen=0.0.0.0:8080 run:app
 ```
 
-The app serves the UI and API from the same process on `http://localhost:8080` by default. When you open it from a phone on the same network, it can be installed like a native app and launched in standalone PWA mode.
+For an existing service, back up the data, device settings and local certificates first. Stop Gallery between refreshes, update the checkout and environment, then start the service again. The [systemd example](deploy/systemd/inkygallery.service) runs the built UI without Node on the Pi.
+
+Gallery has no user accounts. Use a trusted local network. For home-screen installation and offline reconnection from a phone, serve the app over trusted HTTPS. Only the application shell goes in the service worker cache.
+
+## Compare inks on Spectra 6
+
+Choose **Preview inks** in Now Playing or Settings. Pick a second method under **Compare with**, move the divider and tap a region for 3× detail. Neither preview writes to the display. **Save Changes** affects future renders. **Redraw current photo** forces a physical refresh without advancing the slideshow.
+
+See the [Spectra 6 guide](docs/spectra6.md) for presets, panel buttons, colour estimates and troubleshooting. The [mobile screenshots](inky-gallery-ui/docs/screenshots/mobile-430x932/) use sample artwork.
+
+## Development and verification
+
+```bash
+uv sync --locked --extra hardware --extra photos
+.venv/bin/python -m pytest -q
+cd inky-gallery-ui
+pnpm install --frozen-lockfile
+pnpm lint
+pnpm build
+pnpm exec playwright install chromium
+cd ..
+.venv/bin/python inky-gallery-ui/scripts/run-local-ui.py verify
+```
+
+Run the tests on a development machine. The Python suite disables hardware. The browser runner starts an empty, temporary Gallery on loopback and removes its data on exit. Substitute `readme` or `mobile` for `verify` to regenerate the sample screenshots. The README showcase also uses FFmpeg and DejaVu Sans.
+
+The [backend guide](docs/backend-image-library-spec.md) and [UI guide](docs/ui-designer-spec.md) describe the implementation. A running instance serves API documentation at `/api/docs`.
 
 ## Attribution
 
