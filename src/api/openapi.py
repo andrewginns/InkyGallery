@@ -172,6 +172,7 @@ COMPONENT_SCHEMAS: dict[str, Any] = {
             "sharpness": {"type": "number", "minimum": 0, "maximum": 2},
             "brightness": {"type": "number", "minimum": 0, "maximum": 2},
             "inky_saturation": {"type": "number", "minimum": 0, "maximum": 1},
+            "dither_mode": {"type": "string", "enum": ["photo", "classic", "graphics", "atkinson", "fine"]},
         },
     },
     "DeviceSettingsPatch": {
@@ -364,6 +365,28 @@ ROUTE_METADATA: dict[tuple[str, str], dict[str, Any]] = {
     ("PATCH", "/api/settings"): {
         "summary": "Save device and playback settings together",
         "requestBody": _json_request_body("#/components/schemas/AppSettingsPatch"),
+    },
+    ("POST", "/api/display/preview"): {
+        "summary": "Simulate the selected or active frame without saving or refreshing",
+        "requestBody": {"required": True, "content": {"application/json": {"schema": {
+            "type": "object", "additionalProperties": False, "properties": {
+                "image_settings": {"$ref": "#/components/schemas/ImageSettingsPatch"},
+                "inverted_image": {"type": "boolean"},
+            },
+        }}}},
+        "responses": {
+            "200": {"description": "Simulated portrait", "content": {
+                "image/png": {"schema": {"type": "string", "format": "binary"}},
+            }},
+            "400": _error_response("Invalid settings or no selection"),
+            "503": _error_response("Display unavailable"),
+        },
+    },
+    ("POST", "/api/playback/rerender-active"): {
+        "summary": "Reapply the active photo, optionally forcing a physical refresh",
+        "requestBody": {"required": False, "content": {"application/json": {"schema": {
+            "type": "object", "properties": {"force": {"type": "boolean", "default": False}},
+        }}}},
     },
     ("GET", "/api/current-image"): {
         "summary": "Fetch current rendered image",

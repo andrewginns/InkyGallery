@@ -16,26 +16,17 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import {
   Search,
   Upload,
   Heart,
   Star,
   ListPlus,
-  MoreHorizontal,
   Trash2,
   Edit3,
   X,
   CheckSquare,
   Square,
   ImageIcon,
-  Filter,
   ArrowUpDown,
   Clock,
   Crop,
@@ -100,7 +91,8 @@ export default function Library({
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectionMode, setSelectionMode] = useState(false);
-  const [detailAsset, setDetailAsset] = useState<Asset | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const detailAsset = detailId ? assets.find((asset) => asset.id === detailId) ?? null : null;
   const [showCropEditor, setShowCropEditor] = useState(false);
   const [showUploadDialog, setShowUploadDialog] = useState(false);
   const [duplicatePolicy, setDuplicatePolicy] = useState<'reject' | 'reuse_existing' | 'keep_both'>('reuse_existing');
@@ -109,20 +101,6 @@ export default function Library({
   const [brokenPreviewIds, setBrokenPreviewIds] = useState<Set<string>>(new Set());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadSelectionRequestRef = useRef(0);
-
-  useEffect(() => {
-    if (!detailAsset) {
-      return;
-    }
-    const latestAsset = assets.find((asset) => asset.id === detailAsset.id) || null;
-    if (!latestAsset) {
-      setDetailAsset(null);
-      return;
-    }
-    if (latestAsset !== detailAsset) {
-      setDetailAsset(latestAsset);
-    }
-  }, [assets, detailAsset]);
 
   const clearPendingUploads = () => {
     setPendingUploads([]);
@@ -185,7 +163,7 @@ export default function Library({
     }
     onDelete(assetIds);
     if (detailAsset && assetIds.includes(detailAsset.id)) {
-      setDetailAsset(null);
+      setDetailId(null);
     }
     clearSelection();
   };
@@ -421,7 +399,7 @@ export default function Library({
                     if (selectionMode) {
                       toggleSelect(asset.id);
                     } else {
-                      setDetailAsset(asset);
+                      setDetailId(asset.id);
                     }
                   }}
                   onContextMenu={(e) => {
@@ -488,7 +466,7 @@ export default function Library({
       </div>
 
       {/* Asset Detail Dialog */}
-      <Dialog open={!!detailAsset} onOpenChange={() => setDetailAsset(null)}>
+      <Dialog open={!!detailAsset} onOpenChange={() => setDetailId(null)}>
         <DialogContent className="max-w-sm mx-auto rounded-2xl p-0 overflow-hidden">
           {detailAsset && (
             <>
@@ -558,7 +536,7 @@ export default function Library({
                     className="flex-1 h-9 text-xs gap-1.5 rounded-lg"
                     onClick={() => {
                       onApplyNow(detailAsset.id);
-                      setDetailAsset(null);
+                      setDetailId(null);
                     }}
                     id="detail-apply-now"
                     disabled={busy}
@@ -584,7 +562,7 @@ export default function Library({
                     className="flex-1 h-9 text-xs gap-1.5 rounded-lg"
                     onClick={() => {
                       onAddToQueue([detailAsset.id]);
-                      setDetailAsset(null);
+                      setDetailId(null);
                     }}
                     id="detail-add-queue"
                     disabled={busy}
@@ -599,8 +577,6 @@ export default function Library({
                     size="sm"
                     className="flex-1 h-8 text-xs gap-1.5"
                     onClick={() => {
-                      const updatedAsset = { ...detailAsset, favorite: !detailAsset.favorite };
-                      setDetailAsset(updatedAsset);
                       onToggleFavorite(detailAsset);
                     }}
                     disabled={busy}
@@ -620,7 +596,6 @@ export default function Library({
                       if (nextCaption === null) {
                         return;
                       }
-                      setDetailAsset({ ...detailAsset, caption: nextCaption.trim() || null });
                       onSaveCaption(detailAsset, nextCaption.trim() || null);
                     }}
                     disabled={busy}
@@ -657,7 +632,7 @@ export default function Library({
             ? async (asset, cropProfile) => {
                 await onSaveCrop(asset, cropProfile);
                 onApplyNow(asset.id);
-                setDetailAsset(null);
+                setDetailId(null);
               }
             : undefined
         }

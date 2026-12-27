@@ -1,4 +1,5 @@
 import sqlite3
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -6,22 +7,31 @@ from pathlib import Path
 class Database:
     def __init__(self, path: Path):
         self.path = Path(path)
+        self._local = threading.local()
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
     @contextmanager
     def connection(self):
+        # A service can group several repository calls in one transaction.
+        # Each Waitress worker and the slideshow thread still own separate connections.
+        current = getattr(self._local, "connection", None)
+        if current is not None:
+            yield current
+            return
         conn = sqlite3.connect(self.path, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA busy_timeout = 5000")
         try:
+            self._local.connection = conn
             yield conn
             conn.commit()
         except Exception:
             conn.rollback()
             raise
         finally:
+            del self._local.connection
             conn.close()
 
     def initialize(self, schema_path: Path):

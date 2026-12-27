@@ -11,6 +11,7 @@ import { Separator } from '@/components/ui/separator';
 import { Clock, Crop, Eye, FileText, Pause, Play, Repeat, Send, Shuffle } from 'lucide-react';
 import type { Asset, DeviceSettings, PlaybackSettings, PlaybackState, QueueItem } from '@/data/types';
 import CropEditorDialog from '@/components/CropEditorDialog';
+import InkPreview from '@/components/InkPreview';
 import {
   cropProfileToImageStyle,
   getEffectiveCropProfile,
@@ -19,6 +20,7 @@ import {
 import { derivePlaybackView } from '@/lib/playback-view';
 
 interface NowPlayingProps {
+  canSimulate: boolean;
   playbackState: PlaybackState;
   playbackSettings: PlaybackSettings;
   deviceSettings: DeviceSettings;
@@ -63,6 +65,7 @@ function formatDate(iso: string | undefined): string {
 }
 
 export default function NowPlaying({
+  canSimulate,
   playbackState,
   playbackSettings,
   deviceSettings,
@@ -76,17 +79,13 @@ export default function NowPlaying({
   onSaveCrop,
   onSaveCropAndApply,
 }: NowPlayingProps) {
-  const [imageLoaded, setImageLoaded] = useState(false);
-  const [hasLoadedPreviewFrame, setHasLoadedPreviewFrame] = useState(false);
+  const [loadedUrls, setLoadedUrls] = useState(() => new Set<string>());
   const [showDetail, setShowDetail] = useState(false);
   const [showCropEditor, setShowCropEditor] = useState(false);
-  const loadedImageUrlsRef = useRef<Set<string>>(new Set());
   const filmStripRef = useRef<HTMLDivElement | null>(null);
   const queueItemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const hasPositionedFilmStripRef = useRef(false);
-  const [timeRemaining, setTimeRemaining] = useState(
-    playbackState.time_remaining_seconds ?? playbackSettings.default_timeout_seconds
-  );
+  const [clock, setClock] = useState(() => Date.now());
 
   const {
     activeAsset,
@@ -120,44 +119,27 @@ export default function NowPlaying({
   const selectedTimeout =
     selectedQueueItem?.timeout_seconds_override ?? playbackSettings.default_timeout_seconds;
 
-  useEffect(() => {
-    if (playbackState.mode === 'paused' || !playbackState.display_expires_at) {
-      setTimeRemaining(playbackState.time_remaining_seconds ?? effectiveTimeout);
-      return undefined;
-    }
+  const expires = isPaused ? null : playbackState.display_expires_at;
+  const timeRemaining = expires
+    ? Math.max(0, Math.ceil((new Date(expires).getTime() - clock) / 1000))
+    : playbackState.time_remaining_seconds ?? effectiveTimeout;
 
-    const updateRemaining = () => {
-      if (playbackState.display_expires_at) {
-        const remaining = Math.max(
-          0,
-          Math.ceil(
-            (new Date(playbackState.display_expires_at).getTime() - Date.now()) / 1000
-          )
-        );
-        setTimeRemaining(remaining);
-        return;
-      }
-      setTimeRemaining(playbackState.time_remaining_seconds ?? effectiveTimeout);
+  useEffect(() => {
+    if (!expires) return;
+    const tick = () => setClock(Date.now());
+    const frame = window.requestAnimationFrame(tick);
+    const interval = window.setInterval(tick, 1000);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearInterval(interval);
     };
+  }, [expires]);
 
-    updateRemaining();
-    const interval = window.setInterval(updateRemaining, 1000);
-    return () => window.clearInterval(interval);
-  }, [
-    effectiveTimeout,
-    playbackState.display_expires_at,
-    playbackState.mode,
-    playbackState.time_remaining_seconds,
-  ]);
-
-  useEffect(() => {
-    if (!displayedUrl) {
-      setImageLoaded(false);
-      setHasLoadedPreviewFrame(false);
-      return;
-    }
-    setImageLoaded(loadedImageUrlsRef.current.has(displayedUrl));
-  }, [displayedUrl]);
+  const imageLoaded = Boolean(displayedUrl && loadedUrls.has(displayedUrl));
+  const markLoaded = () => {
+    if (!displayedUrl || imageLoaded) return;
+    setLoadedUrls((current) => new Set(current).add(displayedUrl));
+  };
 
   useEffect(() => {
     const focusedQueueItemId = selectedQueueItem?.id ?? liveQueueItem?.id;
@@ -220,7 +202,7 @@ export default function NowPlaying({
   };
   const statusLabel = modeLabel[effectiveMode];
   const statusClass = modeColor[effectiveMode];
-  const shouldKeepPreviewImageVisible = imageLoaded || hasLoadedPreviewFrame;
+  const shouldKeepPreviewImageVisible = imageLoaded || loadedUrls.size > 0;
 
   return (
     <div className="flex flex-col h-full">
@@ -273,17 +255,8 @@ export default function NowPlaying({
                       shouldKeepPreviewImageVisible ? 'opacity-100' : 'opacity-0'
                     }`}
                     style={displayedCrop ? cropProfileToImageStyle(displayedCrop) : undefined}
-                    onLoad={(event) => {
-                      if (event.currentTarget.currentSrc) {
-                        loadedImageUrlsRef.current.add(event.currentTarget.currentSrc);
-                      }
-                      if (displayedUrl) {
-                        loadedImageUrlsRef.current.add(displayedUrl);
-                      }
-                      setImageLoaded(true);
-                      setHasLoadedPreviewFrame(true);
-                    }}
-                    onError={() => setImageLoaded(true)}
+                    onLoad={markLoaded}
+                    onError={markLoaded}
                   />
                 </div>
               </div>
@@ -680,6 +653,7 @@ export default function NowPlaying({
                   </div>
                 </div>
 
+                {canSimulate && <InkPreview settings={deviceSettings} disabled={isRendering} />}
                 <div className="flex gap-2">
                   {selectedFitMode === 'cover' && (
                     <Button

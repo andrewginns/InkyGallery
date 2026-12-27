@@ -28,7 +28,9 @@ export function useBootstrap({ setErrorMessage }: UseBootstrapOptions) {
 
   const setPlaybackPayload = (payload: PlaybackPayload, nextDisplayStatus: DisplayStatus | null) => {
     const normalized = applyPlaybackPayload(payload, nextDisplayStatus);
-    setPlaybackSettings(normalized.settings);
+    // Stable settings keep the five-second status poll from resetting the form.
+    setPlaybackSettings((prev) => JSON.stringify(prev) === JSON.stringify(normalized.settings)
+      ? prev : normalized.settings);
     setPlaybackState(normalized.state);
   };
 
@@ -49,7 +51,7 @@ export function useBootstrap({ setErrorMessage }: UseBootstrapOptions) {
     }
   });
 
-  const refreshPlaybackAndDisplayEvent = useEffectEvent(async () => {
+  const refreshPlaybackAndDisplay = async () => {
     try {
       const [playback, nextDisplayStatus] = await Promise.all([getPlayback(), getDisplayStatus()]);
       setDisplayStatus(nextDisplayStatus);
@@ -57,7 +59,7 @@ export function useBootstrap({ setErrorMessage }: UseBootstrapOptions) {
     } catch (error) {
       setErrorMessage(extractErrorMessage(error));
     }
-  });
+  };
 
   useEffect(() => {
     void loadBootstrapEvent();
@@ -78,7 +80,6 @@ export function useBootstrap({ setErrorMessage }: UseBootstrapOptions) {
     setDisplayStatus,
     loading,
     replaceAssetInState,
-    loadBootstrap: async () => loadBootstrapEvent(),
-    refreshPlaybackAndDisplay: async () => refreshPlaybackAndDisplayEvent(),
+    refreshPlaybackAndDisplay,
   };
 }

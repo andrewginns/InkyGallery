@@ -65,6 +65,8 @@ export interface PlaybackState {
   time_remaining_seconds?: number | null;
 }
 
+export type DitherMode = 'photo' | 'classic' | 'graphics' | 'fine' | 'atkinson';
+
 export interface DeviceSettings {
   name: string;
   resolution: [number, number];
@@ -74,6 +76,7 @@ export interface DeviceSettings {
   time_format: '12h' | '24h';
   log_system_stats: boolean;
   image_settings: {
+    dither_mode: DitherMode;
     saturation: number;
     contrast: number;
     sharpness: number;
@@ -102,6 +105,16 @@ export interface DisplayStatus {
     init_error: string | null;
     current_image_path: string;
     current_image_exists: boolean;
+    dither_modes?: DitherMode[];
+    driver_version?: string | null;
+    app_revision?: string | null;
+    pi_model?: string | null;
+    eeprom_variant?: number | null;
+    refresh_speed?: string | null;
+    refreshing?: boolean;
+    last_refresh_ms?: number | null;
+    skipped?: number;
+    palette?: string | null;
   };
 }
 

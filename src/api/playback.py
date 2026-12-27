@@ -41,8 +41,11 @@ def create_playback_blueprint(playback_controller):
 
     @blueprint.post("/api/playback/rerender-active")
     def rerender_active():
+        data = request.get_json(silent=True) if request.data else {}
+        if not isinstance(data, dict) or not isinstance(data.get("force", False), bool):
+            return jsonify({"error": "force must be a boolean"}), 400
         try:
-            state = playback_controller.rerender_active()
+            state = playback_controller.rerender_active(force=data.get("force", False))
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         except RuntimeError as exc:

@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 
 [[package]]
@@ -131,6 +131,72 @@ wheels = [
 ]
 
 [[package]]
+name = "epaper-dithering"
+version = "7.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pillow" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/92/86/b29016cd857c80de88d7868d1305fafc94f70c69893384b961c4222a5391/epaper_dithering-7.1.0.tar.gz", hash = "sha256:ba1d5a6e541a4f46a002dafcc98ce8528aa1f3aee73d46219db7bd6d40f55912", size = 94947, upload-time = "2026-12-01T19:46:54.295Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/58/42/60bbd094215648787e365462e4ba847851c4282128f635481363301fe543/epaper_dithering-7.1.0-cp311-cp311-macosx_10_12_universal2.macosx_10_12_x86_64.macosx_11_0_arm64.whl", hash = "sha256:77cad6597cdff53bdd81eafa1a67e429536bcf7c80739c9b9b6ab7862b8c8643", size = 910132, upload-time = "2026-12-01T19:45:27.874Z" },
+    { url = "https://files.pythonhosted.org/packages/05/80/a348adb17a2c457202fff95e3cb5e06c5931a9be88ab4a85aef38d6de96d/epaper_dithering-7.1.0-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:b10bff9fec6265b667bda2883991ce1dc363326d726c8a42c9bd1ddff42ba31f", size = 519862, upload-time = "2026-12-01T19:45:29.743Z" },
+    { url = "https://files.pythonhosted.org/packages/58/80/128eb1b1922eb5f1559ff345f6b89c0ed9e87a0ace67306570d1627f8270/epaper_dithering-7.1.0-cp311-cp311-manylinux2014_armv7l.manylinux_2_17_armv7l.whl", hash = "sha256:b65cf01bb376eee9c3aba1bcef4630f3d1ab53928035021ab27c94cd2f899ee9", size = 510101, upload-time = "2026-12-01T19:45:31.148Z" },
+    { url = "https://files.pythonhosted.org/packages/39/4e/a9c94420146a609fa7eea21acd6c5eda76c6ab66a9fd3f38569f7503ccf7/epaper_dithering-7.1.0-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:98e6f266d6f5459c6456c083b68b2ea07c7e63ca9694a646b1f45a17d90847c1", size = 521964, upload-time = "2026-12-01T19:45:32.657Z" },
+    { url = "https://files.pythonhosted.org/packages/09/37/ee66ea5262e342dde2e1372b4f553e74ae62189fdb2d7c7f4425bad7cf52/epaper_dithering-7.1.0-cp311-cp311-musllinux_1_2_aarch64.whl", hash = "sha256:3860a21bc923b6b244663a35b0ff1ab8d91c607cbe81e801fa0357ef9e61e762", size = 696784, upload-time = "2026-12-01T19:45:34.016Z" },
+    { url = "https://files.pythonhosted.org/packages/c8/46/23df486f558e71926897a6b464e366f828ac94e1a67ae6038dd5dcc0f5c2/epaper_dithering-7.1.0-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:55ae1cfa92be6e4720205991128d7aba1ad5e6b931ae78d11eae0b98d3006ecd", size = 730699, upload-time = "2026-12-01T19:45:35.443Z" },
+    { url = "https://files.pythonhosted.org/packages/7f/a5/b3cb3a6ffb0458c3da54627001298fcd9f4097eeafd7e5804b97e7be9adb/epaper_dithering-7.1.0-cp311-cp311-win_amd64.whl", hash = "sha256:72975ecf2527b6bfa489f918cd497992f3bb92b430e503c0696cd86450a69e4d", size = 347315, upload-time = "2026-12-01T19:45:37.078Z" },
+    { url = "https://files.pythonhosted.org/packages/48/46/cce84ec65180682e578b8715e2b031c6ff30bc3851a42b3e8e8423e310cd/epaper_dithering-7.1.0-cp312-cp312-macosx_10_12_universal2.macosx_10_12_x86_64.macosx_11_0_arm64.whl", hash = "sha256:65f08801d00fec2bc59cfadc88597c2a26fdfefd3c57a28d71b24bfc13d7110d", size = 906652, upload-time = "2026-12-01T19:45:38.47Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/b6/ecad68da8ea03e74dca7318aa62d59db657865d4d52216023b3085eea8bc/epaper_dithering-7.1.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:98dc159bbd7f092647fb3be181c7fe2ac198420ae9cfa4a6e32d2df958680071", size = 514832, upload-time = "2026-12-01T19:45:40.577Z" },
+    { url = "https://files.pythonhosted.org/packages/64/d7/c925b530d74245a553a98f0ba024c14eaecb0d4c8b1b15f0e1f22b3b967b/epaper_dithering-7.1.0-cp312-cp312-manylinux2014_armv7l.manylinux_2_17_armv7l.whl", hash = "sha256:cdc441cca2d647b839881b8b9a5c722885e2ae2e6e37802fc0a961af65d14023", size = 509174, upload-time = "2026-12-01T19:45:42.254Z" },
+    { url = "https://files.pythonhosted.org/packages/84/40/159048ea0a0c298eee9565da564b00c27295705a79e41e5d3e5c5541e681/epaper_dithering-7.1.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:b2cd96af3a06fa57734e2299e6a713882436eeb8a81bc5d5d48847fea4ec4225", size = 519120, upload-time = "2026-12-01T19:45:43.637Z" },
+    { url = "https://files.pythonhosted.org/packages/eb/64/4ba0141af6d4e9e96b93f0f790146c6c65b74978112441159100d5ca3ff6/epaper_dithering-7.1.0-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:5cc3e1a10d3727f392323dc41de78dcc86cbc152e744a2deb0578ebba0c06919", size = 691364, upload-time = "2026-12-01T19:45:45.647Z" },
+    { url = "https://files.pythonhosted.org/packages/54/e9/7fb62e0c706dac88f4cc574668cbffa5652c24cfed0a6b34f2bcbea5c301/epaper_dithering-7.1.0-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:4531094648f031a06e18113e51b87239abf4ffbe5434bb23f3f6920ae9389ff8", size = 725390, upload-time = "2026-12-01T19:45:47.129Z" },
+    { url = "https://files.pythonhosted.org/packages/1e/6f/2dc33b17d9345cf73681f8a0843f9384c13a21092f1dca82af01a399993c/epaper_dithering-7.1.0-cp312-cp312-win_amd64.whl", hash = "sha256:5ee3c34004b15ced907230d900ca1d893dcaca1afaf9ca4ad5640faa02a71cec", size = 343739, upload-time = "2026-12-01T19:45:48.865Z" },
+    { url = "https://files.pythonhosted.org/packages/ad/5e/f20203a202131afad50b6faaf83e5946d93a37950ba0479993209c1ea338/epaper_dithering-7.1.0-cp313-cp313-macosx_10_12_universal2.macosx_10_12_x86_64.macosx_11_0_arm64.whl", hash = "sha256:ed3d8874d0874da5b8919540b675ff89cd25e8f0c764098302896b52fef1b4c0", size = 903960, upload-time = "2026-12-01T19:45:50.367Z" },
+    { url = "https://files.pythonhosted.org/packages/37/d9/5e4255d2e21a2e023b2efece66c32b2ff57eb31f310065cd952c71bf98df/epaper_dithering-7.1.0-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:d46cdb53ad0667e80126dc159eaf7534e9f44e2ed1e589889da5928d181be111", size = 513738, upload-time = "2026-12-01T19:45:51.995Z" },
+    { url = "https://files.pythonhosted.org/packages/af/cc/21057bc8892a2ea1b715f328c6e937518d2ba3588851fc09fd7b0e39f268/epaper_dithering-7.1.0-cp313-cp313-manylinux2014_armv7l.manylinux_2_17_armv7l.whl", hash = "sha256:d8cde63ab7f67a3474cfa7c9b67fbaa5e5fff10770c76927362d9016e9e3d3e3", size = 505215, upload-time = "2026-12-01T19:45:53.568Z" },
+    { url = "https://files.pythonhosted.org/packages/1e/6b/ce525340aa8a81872d5e92583b297da925df181d7f0448b917443e636751/epaper_dithering-7.1.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:ccdc387d3ce9a07b4c6e9e23f6636e0b2f4dabc4656ad58c4a7200a5bb33c4a0", size = 518257, upload-time = "2026-12-01T19:45:55.027Z" },
+    { url = "https://files.pythonhosted.org/packages/79/77/c7e4ddf5eb3f237673704b2a73035cb875a0fcb1771364c3e8294b8fda8f/epaper_dithering-7.1.0-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:6748d7eda64623e4675c27929ae690cee4189539501884f990574c3200733740", size = 691053, upload-time = "2026-12-01T19:45:56.361Z" },
+    { url = "https://files.pythonhosted.org/packages/53/8d/6c36012d36e2dce396e39ac6dfbb755f8a0d2ff919db73eb36b2be36035f/epaper_dithering-7.1.0-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:5e2f0bcfc913e71b0ec4dfbd672cff64f7ea5f0561fe3d0b4f163a3086303117", size = 724597, upload-time = "2026-12-01T19:45:57.934Z" },
+    { url = "https://files.pythonhosted.org/packages/d0/98/80bab3e0b0637adb4936958a202d0c000a6c9e75467dae65f1bfee74ac26/epaper_dithering-7.1.0-cp313-cp313-win_amd64.whl", hash = "sha256:9b73256615bca873a4ad11adc04d77ed1498227417d1287a019e150ba8540bc3", size = 343657, upload-time = "2026-12-01T19:45:59.479Z" },
+    { url = "https://files.pythonhosted.org/packages/8f/ba/072cf6b9b01b0ba9392c5ea7ca208888c649be038bfde07f142c3a25c0a2/epaper_dithering-7.1.0-cp314-cp314-macosx_10_12_universal2.macosx_10_12_x86_64.macosx_11_0_arm64.whl", hash = "sha256:45fed9e3db6b531fb15f9fc40777c3ea63031226e3b7dbfd553cfc62519887ed", size = 907274, upload-time = "2026-12-01T19:46:00.946Z" },
+    { url = "https://files.pythonhosted.org/packages/88/be/2652e36a46a3990a0b9b9d62f8c5f59b56704a7e15141606fd2aa407f935/epaper_dithering-7.1.0-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:a34f5677d8d9005a637decc76d0a73d4d73ee33889b7033cb2ce228d1a0ed17f", size = 515273, upload-time = "2026-12-01T19:46:02.901Z" },
+    { url = "https://files.pythonhosted.org/packages/ac/96/d94e4c534778bc530bf6a3c03e3330f55899e7901302e9ede4aff09c1a8c/epaper_dithering-7.1.0-cp314-cp314-manylinux2014_armv7l.manylinux_2_17_armv7l.whl", hash = "sha256:4908b76c2680f0e82efdd2de376b754b340447dbeec2b89d220461a2ee8ad5b4", size = 509046, upload-time = "2026-12-01T19:46:04.551Z" },
+    { url = "https://files.pythonhosted.org/packages/ea/8f/4c549b504683852a6bd239646b2958b10cec642dc9ba144f0aabd6728c9e/epaper_dithering-7.1.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:1df29758a53b24d37f321eb8eda3dbfa1fbace656174534777bdf3c5d39ccac5", size = 519094, upload-time = "2026-12-01T19:46:06.14Z" },
+    { url = "https://files.pythonhosted.org/packages/d2/f5/3e609c9191c8f2b79f367831d9c259ab08b1b63b88763b52bd093aaafddd/epaper_dithering-7.1.0-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:856fd235442a9e617c13b82b7ddde8f4d218f0a82dfeb8f304d4700a86dcf6e0", size = 692166, upload-time = "2026-12-01T19:46:07.575Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/5f/19cfab385323e604fa09e6343fcb6a67fca7612494169a644cddf72a2423/epaper_dithering-7.1.0-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:2785a3f23559ecef73ffe48be120fc90655dc93383fbda24498be66c12154f6a", size = 725931, upload-time = "2026-12-01T19:46:09.044Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/83/ac287f15d230e7579addf7e6b78b0237276745c2ef7822d26e7a7c307128/epaper_dithering-7.1.0-cp314-cp314-win_amd64.whl", hash = "sha256:24ed9088406c65b08e2d9cd3917912ce429ed237c65a6321f5d74462b3363c69", size = 344542, upload-time = "2026-12-01T19:46:10.713Z" },
+    { url = "https://files.pythonhosted.org/packages/bd/39/37390b4a0d6dd72accaefcec3bb709cc65feea538a66bd36d92b25cbca4b/epaper_dithering-7.1.0-cp314-cp314t-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:3e5169f9c9d764e3520191e657482b3e0f22a10a45bef50c7cfdb8559e94a4d7", size = 513689, upload-time = "2026-12-01T19:46:12.171Z" },
+    { url = "https://files.pythonhosted.org/packages/a1/25/fdc34199c4f3d2a2f2156068a06a600222adf5d8496a2f707d862e7910c1/epaper_dithering-7.1.0-cp314-cp314t-manylinux2014_armv7l.manylinux_2_17_armv7l.whl", hash = "sha256:7baa01215daa0155a3b44292c1380238f73c50be3958306c44d484a0439f9a98", size = 506528, upload-time = "2026-12-01T19:46:13.762Z" },
+    { url = "https://files.pythonhosted.org/packages/84/62/07ed033b2ad3553ccbcf5b3a3d45fbce87b00b383d9c77db2eabc2943f78/epaper_dithering-7.1.0-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:6a069d111ef101910b0f09bce702eed8511f514220b7299051a9b302b4553112", size = 518933, upload-time = "2026-12-01T19:46:15.126Z" },
+    { url = "https://files.pythonhosted.org/packages/2b/6f/3faad9789e42c3ce497d69df5a3e1425448a18e6b77111582fb6a8888f7c/epaper_dithering-7.1.0-cp314-cp314t-musllinux_1_2_aarch64.whl", hash = "sha256:b460822f7a4b631c10a7db3b8bdcb199828e60ca0c000640c2b3c626bf493b89", size = 691151, upload-time = "2026-12-01T19:46:16.821Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/11/f8d5582646a91a09d25c664ba157ce144154fb3d6e81ce30ca15bd3b0af9/epaper_dithering-7.1.0-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:f7c6d9036c550ae1ee318d666ed84c378e901c61702148dc7207bd3f5ec17640", size = 725443, upload-time = "2026-12-01T19:46:18.406Z" },
+    { url = "https://files.pythonhosted.org/packages/86/f3/791cede42ebdc7c9668d29d4f18839a00de1eafe5e262d39d8e030ef7898/epaper_dithering-7.1.0-cp315-cp315-macosx_10_12_universal2.macosx_10_12_x86_64.macosx_11_0_arm64.whl", hash = "sha256:830d8e74e19eddd255ee9923f82bb60954a8c17ca32f10c8941319342fef1cb7", size = 908033, upload-time = "2026-12-01T19:46:19.869Z" },
+    { url = "https://files.pythonhosted.org/packages/5c/e5/f02864239a5ed8a6ce6896b0f7784b5eb5a5069d8f005c070d035cd890a6/epaper_dithering-7.1.0-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:9ec3b00c260c9e275751dd4307d5467c78fce8ea0deabd5752f2bc0eff7b01b9", size = 516185, upload-time = "2026-12-01T19:46:21.292Z" },
+    { url = "https://files.pythonhosted.org/packages/08/80/758f321618805a278bba30f6d4f08011429c333458e7db880f7f07166b8a/epaper_dithering-7.1.0-cp315-cp315-manylinux2014_armv7l.manylinux_2_17_armv7l.whl", hash = "sha256:86bf42d99d0bc777fb14b36784c8441188ad090542dae94f99a6fdfb7c8623d2", size = 507492, upload-time = "2026-12-01T19:46:22.898Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/bb/3fec03c03e93a17cecfa38ca599a0fd7e01f159ec2da604726f38a20868e/epaper_dithering-7.1.0-cp315-cp315-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:3b6876fa4a415f340e68600d59457d44284fafab86cd0333c9e3d7b6ada9bb7c", size = 519203, upload-time = "2026-12-01T19:46:24.627Z" },
+    { url = "https://files.pythonhosted.org/packages/89/2c/5e376049127ebf988cef9e08bc15dfeaab29c7e177e38e24e15c5a2b8ac8/epaper_dithering-7.1.0-cp315-cp315-musllinux_1_2_aarch64.whl", hash = "sha256:44dc1f8bd9cc4399ff83d08ba69d7154c11707af4bf272918b744571d3a79db0", size = 692557, upload-time = "2026-12-01T19:46:26.033Z" },
+    { url = "https://files.pythonhosted.org/packages/98/4c/820c9f0db28f69bfb8b3e1e5370015bf49ea80bdc5ddd73d765474b549b1/epaper_dithering-7.1.0-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:984f7cfb663a818e3555d032914c9822166ff57604b37fe0f99a63e8b8c91ada", size = 725969, upload-time = "2026-12-01T19:46:27.652Z" },
+    { url = "https://files.pythonhosted.org/packages/7b/65/8317a7151cc322dfd7fb227032e95df0854f77fe54c81f326c70d0fa21bf/epaper_dithering-7.1.0-cp315-cp315-win_amd64.whl", hash = "sha256:830559aa3be8f992b468cd909afce1fdb7690cbe0f48e9deb8fb892500fcd6c8", size = 344591, upload-time = "2026-12-01T19:46:29.191Z" },
+    { url = "https://files.pythonhosted.org/packages/66/bb/503e258a586b1cc7464d38c64869b4c85374243c0bb100bbb6872513d003/epaper_dithering-7.1.0-cp315-cp315t-macosx_10_12_universal2.macosx_10_12_x86_64.macosx_11_0_arm64.whl", hash = "sha256:26f4c4e9c800aa1d0ccd58153576943086b4900e1af3682f9c5a1d646bb9047c", size = 906230, upload-time = "2026-12-01T19:46:30.704Z" },
+    { url = "https://files.pythonhosted.org/packages/76/b0/416ff877cdce7cb95a362aaab34d7f83754fa0716f0f18edbc46488cf38e/epaper_dithering-7.1.0-cp315-cp315t-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:226be73b347c0129761417a650a52a49a2430254c6f0a94c9271a89414863289", size = 514864, upload-time = "2026-12-01T19:46:32.146Z" },
+    { url = "https://files.pythonhosted.org/packages/73/14/6002979a53ca549654872690daacbb98b8ef168454ea579fdb1d3a78c401/epaper_dithering-7.1.0-cp315-cp315t-manylinux2014_armv7l.manylinux_2_17_armv7l.whl", hash = "sha256:f06de3cf94d46cdc51ef241a3391448aa7a6051b5f4e608bfc727da51ec33fe0", size = 507745, upload-time = "2026-12-01T19:46:33.476Z" },
+    { url = "https://files.pythonhosted.org/packages/79/32/df3bbbf71bf8b8c49e3f62875c26317283ebe6915ea6097af4ff3203c473/epaper_dithering-7.1.0-cp315-cp315t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:6dadb4df344ddec81504ede2e2fce903b065e0a9323221ce270a7e1cba055458", size = 518888, upload-time = "2026-12-01T19:46:34.883Z" },
+    { url = "https://files.pythonhosted.org/packages/22/59/c2eb649e4d217d32cb7e495c9c8cee9b39557094e7b3ef91cfae2218ca4e/epaper_dithering-7.1.0-cp315-cp315t-musllinux_1_2_aarch64.whl", hash = "sha256:d15eb6c9b084d6ac18f0fea5a657203574666aaf8d197faca179e6c72e92cf7e", size = 691484, upload-time = "2026-12-01T19:46:36.352Z" },
+    { url = "https://files.pythonhosted.org/packages/c5/b8/0ac0aee278d684098d8a7ad633f093bc11d070080e99ab854514a2188ba7/epaper_dithering-7.1.0-cp315-cp315t-musllinux_1_2_x86_64.whl", hash = "sha256:34e505a05641ad965b8b0a2aa36c01b9f6caf902918815eccbee18edbeb31947", size = 724787, upload-time = "2026-12-01T19:46:37.73Z" },
+    { url = "https://files.pythonhosted.org/packages/e8/9c/0be9f8991424c266102c62254b687eafa3e4ae228f467adb535403298518/epaper_dithering-7.1.0-pp311-pypy311_pp73-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:7eb058694d4213482dbf5b53056bc46953513965d9bcc1a9a4339088656abc68", size = 519360, upload-time = "2026-12-01T19:46:39.182Z" },
+    { url = "https://files.pythonhosted.org/packages/db/4e/1a8137ed3e1b1bf02afa8ba99eb07e13d8216b2c23e66f9d864c83712606/epaper_dithering-7.1.0-pp311-pypy311_pp73-manylinux2014_armv7l.manylinux_2_17_armv7l.whl", hash = "sha256:7a8927a333229e6b695f2d74b95f7802532706a97eb8ec32df71b6ebbcef6ee2", size = 510567, upload-time = "2026-12-01T19:46:41.836Z" },
+    { url = "https://files.pythonhosted.org/packages/f9/fd/32897fdd79bb99ec106b6855a9f33fe55cfbc8e3cb2a6eb447dd00a039dc/epaper_dithering-7.1.0-pp311-pypy311_pp73-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:f0ea168a9bcfe92561988384a2293d54a2be50559b572fdda737ab4f48dc4f81", size = 522378, upload-time = "2026-12-01T19:46:43.232Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/79/742bf3a57fb6d55d6ef1346f98d0813aece29600a49bfb52c21986a751bd/epaper_dithering-7.1.0-pp311-pypy311_pp73-musllinux_1_2_aarch64.whl", hash = "sha256:b5bcd0bf43e71862978e8e7b6c577fb0afde4716d97219c40506d2a21dfff8b9", size = 696259, upload-time = "2026-12-01T19:46:44.874Z" },
+    { url = "https://files.pythonhosted.org/packages/00/96/a5c0d523899dbaec313e1b05c98af5bea6a74b8bc645dc45275b407c1c17/epaper_dithering-7.1.0-pp311-pypy311_pp73-musllinux_1_2_x86_64.whl", hash = "sha256:ea8b2a99593897f666126621e4c5e061c16f0f3f984ae1109a3582ecd99b1661", size = 730849, upload-time = "2026-12-01T19:46:46.282Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/89/550120ffdd6aa8d90ba6b6a28fa07fde7151b702533250b2fee5bb9fa862/epaper_dithering-7.1.0-pp312-pypy312_pp80-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:fc6d6005964c76dcb688839b383a522c0ffb1c6b5c33b76fc4890d4acb5bd8eb", size = 516096, upload-time = "2026-12-01T19:46:47.694Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/22/583f5f0a08acaddb6d8c7e29e6d618e30757d6729040279b5b2d498b87ff/epaper_dithering-7.1.0-pp312-pypy312_pp80-manylinux2014_armv7l.manylinux_2_17_armv7l.whl", hash = "sha256:bf89d306213f8e5dd622c7d8af45dcb5d4f2cbc26cf7bc2ac5a1c52a35724a58", size = 509825, upload-time = "2026-12-01T19:46:49.776Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/8c/f8400083780270acb02bd8babc49676ca55bb66b94abfa2a567ae5f42b65/epaper_dithering-7.1.0-pp312-pypy312_pp80-musllinux_1_2_aarch64.whl", hash = "sha256:9420f52bfcec639fda83169b85aa522b4ae69de757b729d59da3bc44e8d359d1", size = 692907, upload-time = "2026-12-01T19:46:51.134Z" },
+    { url = "https://files.pythonhosted.org/packages/9e/ec/ba15f4c87934903c612c0db66a722338a9603c2477c9eb92cbb6e7c4dc3b/epaper_dithering-7.1.0-pp312-pypy312_pp80-musllinux_1_2_x86_64.whl", hash = "sha256:1e2397a703b38d7847585183717a0ee76fd26f6bef9f944d0f052d943a46609e", size = 727747, upload-time = "2026-12-01T19:46:53.007Z" },
+]
+
+[[package]]
 name = "flask"
 version = "3.1.3"
 source = { registry = "https://pypi.org/simple" }
@@ -173,14 +239,14 @@ wheels = [
 
 [[package]]
 name = "gpiodevice"
-version = "0.0.5"
+version = "0.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "gpiod" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/bf/4f/c1b1266953cfcd0708e2a4376696e42b69bc5fe3559a66e2eb71501ac072/gpiodevice-0.0.5.tar.gz", hash = "sha256:cca01ff4319e0ba906ff46dcb8113d8d532b3f5ee03d683d8a11037c8e89140c", size = 10602, upload-time = "2024-04-29T09:33:28.181Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8c/5a/919e85d28bd761a53bfaec4e54eac217b216895473993fd0ee249a1f1ccc/gpiodevice-0.1.0.tar.gz", hash = "sha256:823185e2230aba7a015f00b9f8045840f8f9253d2d58c76950065f446eb417b2", size = 19303, upload-time = "2026-08-25T14:24:30.374Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d1/55/2ecb558c8f5a4700b2e7cc5a8d6077347543cd2c3e0c7de72b8a35d4afa4/gpiodevice-0.0.5-py3-none-any.whl", hash = "sha256:b808250cd1d89379b69f98cc6442b6b098aa32604c3ed7fb194a39607ee35253", size = 9227, upload-time = "2024-04-29T09:33:26.52Z" },
+    { url = "https://files.pythonhosted.org/packages/6e/b0/18437d9b784086b70ff9503c18e8b51d6905d382f3c695f9b3c70f85e91d/gpiodevice-0.1.0-py3-none-any.whl", hash = "sha256:4d1716ebed3068dd233e9851612773cbdf7a194289b8ea0aaf712f2fe90b1adb", size = 12705, upload-time = "2026-08-25T14:24:29.26Z" },
 ]
 
 [[package]]
@@ -203,7 +269,7 @@ wheels = [
 
 [[package]]
 name = "inky"
-version = "2.3.0"
+version = "2.8.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "gpiodevice" },
@@ -212,9 +278,9 @@ dependencies = [
     { name = "smbus2" },
     { name = "spidev" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b1/4d/6679e3a0e9c4a8a100f40444c2eebf23fddb9015f71faf3f22543d97400d/inky-2.3.0.tar.gz", hash = "sha256:fe417eab9d9147dd5c9ec0f7e75358b3ce096ea0349a3de81562aafc0d8f2b0c", size = 16158471, upload-time = "2026-01-29T12:47:35.47Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/92/f3/b3e6ef700b2247c70db0f35bba3c80ab3e76940a4d390727c84d07dcb6b9/inky-2.8.0.tar.gz", hash = "sha256:dc80a72ae0396d8c64c9a68000a43cd828382674b794cd52e4929c094b3f9020", size = 16173386, upload-time = "2026-12-14T10:16:56.687Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9d/a4/5234a829c0fa715431d38e443510c1de0f478076cc0a72369f9561db5ff0/inky-2.3.0-py3-none-any.whl", hash = "sha256:08dfae735a3329889472ce0b18e17359f1f050a64566fa8c62974ce025c13173", size = 63791, upload-time = "2026-01-29T12:47:32.602Z" },
+    { url = "https://files.pythonhosted.org/packages/c2/c8/954dd543fddc2af98acd62a9ba7d846a0761c7a8c0aea6b732949b2d7ce1/inky-2.8.0-py3-none-any.whl", hash = "sha256:d4711510325b60761175be2b7d8a95b5912150d9a29514d0fc95c941a203ec83", size = 65975, upload-time = "2026-12-14T10:16:54.355Z" },
 ]
 
 [[package]]
@@ -236,6 +302,9 @@ hardware = [
     { name = "inky" },
     { name = "pi-heif" },
 ]
+photos = [
+    { name = "epaper-dithering" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -244,17 +313,18 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "epaper-dithering", marker = "extra == 'photos'", specifier = "==7.1.0" },
     { name = "flask", specifier = ">=3.1,<4" },
-    { name = "inky", marker = "extra == 'hardware'", specifier = ">=2.1,<3" },
+    { name = "inky", marker = "extra == 'hardware'", specifier = "==2.8.0" },
     { name = "pi-heif", marker = "extra == 'hardware'", specifier = ">=0.22,<1" },
-    { name = "pillow", specifier = ">=11.0,<12" },
+    { name = "pillow", specifier = ">=11.0,<13" },
     { name = "psutil", specifier = ">=7.0,<8" },
     { name = "python-dotenv", specifier = ">=1.0,<2" },
     { name = "pytz", specifier = ">=2024.2,<2027" },
     { name = "requests", specifier = ">=2.32,<3" },
     { name = "waitress", specifier = ">=3.0,<4" },
 ]
-provides-extras = ["hardware"]
+provides-extras = ["hardware", "photos"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=9.0.2" }]

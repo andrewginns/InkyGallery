@@ -223,8 +223,22 @@ export function applyPreview() {
   return apiRequest('/api/playback/apply', { method: 'POST' });
 }
 
-export function rerenderActivePlayback() {
-  return apiRequest('/api/playback/rerender-active', { method: 'POST' });
+export function rerenderActivePlayback(force = false) {
+  return apiRequest('/api/playback/rerender-active', { method: 'POST', body: JSON.stringify({ force }) });
+}
+
+export async function simulatePanel(settings: DeviceSettings, signal: AbortSignal): Promise<Blob> {
+  const { image_settings, inverted_image } = settings;
+  const response = await fetch('/api/display/preview', {
+    method: 'POST', signal,
+    headers: { 'Content-Type': 'application/json', Accept: 'image/png' },
+    body: JSON.stringify({ image_settings, inverted_image }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new Error(data?.error || 'The display preview could not be prepared.');
+  }
+  return response.blob();
 }
 
 export function pausePlayback() {

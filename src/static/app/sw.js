@@ -1,5 +1,5 @@
-const STATIC_CACHE = "inkygallery-static-v1";
-const RUNTIME_CACHE = "inkygallery-runtime-v1";
+const STATIC_CACHE = "inkygallery-static-v2";
+const RUNTIME_CACHE = "inkygallery-runtime-v2";
 const APP_SHELL = [
   "/",
   "/manifest.webmanifest",
@@ -23,7 +23,7 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => ![STATIC_CACHE, RUNTIME_CACHE].includes(key))
+            .filter((key) => key.startsWith("inkygallery-") && ![STATIC_CACHE, RUNTIME_CACHE].includes(key))
             .map((key) => caches.delete(key)),
         ),
       )

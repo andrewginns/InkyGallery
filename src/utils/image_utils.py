@@ -61,25 +61,16 @@ def resize_image(image, desired_size, image_settings=[]):
     # Step 3: Resize to the exact desired dimensions (if necessary)
     return image.resize((desired_width, desired_height), Image.LANCZOS)
 
-def apply_image_enhancement(img, image_settings={}):
-    # Convert image to RGB mode if necessary for enhancement operations
-    # ImageEnhance requires RGB mode for operations like blend
-    if img.mode not in ('RGB', 'L'):
-        img = img.convert('RGB')
-        
-
-    # Apply Brightness
-    img = ImageEnhance.Brightness(img).enhance(image_settings.get("brightness", 1.0))
-
-    # Apply Contrast
-    img = ImageEnhance.Contrast(img).enhance(image_settings.get("contrast", 1.0))
-
-    # Apply Saturation (Color)
-    img = ImageEnhance.Color(img).enhance(image_settings.get("saturation", 1.0))
-
-    # Apply Sharpness
-    img = ImageEnhance.Sharpness(img).enhance(image_settings.get("sharpness", 1.0))
-
+def apply_image_enhancement(img, image_settings=None):
+    if img.mode not in ("RGB", "L"):
+        img = img.convert("RGB")
+    for name, operator in (("brightness", ImageEnhance.Brightness),
+                           ("contrast", ImageEnhance.Contrast),
+                           ("saturation", ImageEnhance.Color),
+                           ("sharpness", ImageEnhance.Sharpness)):
+        factor = float((image_settings or {}).get(name, 1.0))
+        if factor != 1.0:
+            img = operator(img).enhance(factor)
     return img
 
 def compute_image_hash(image):

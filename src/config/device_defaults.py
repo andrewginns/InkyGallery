@@ -7,6 +7,7 @@ DEFAULT_DEVICE_SETTINGS = {
     "time_format": "24h",
     "log_system_stats": False,
     "image_settings": {
+        "dither_mode": "photo",
         "saturation": 1.0,
         "contrast": 1.0,
         "sharpness": 1.0,

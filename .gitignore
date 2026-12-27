@@ -7,6 +7,7 @@ env/
 .agents/
 src/data/
 src/static/images/current_image.png
+src/static/app/certs/
 src/config/device.json
 inkygallery.log
 inky-gallery-ui/node_modules/

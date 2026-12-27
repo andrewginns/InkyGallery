@@ -1,4 +1,5 @@
 import path from "path";
+import { existsSync } from "node:fs";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
@@ -6,7 +7,8 @@ export default defineConfig({
   plugins: [react()],
   build: {
     outDir: "../src/static/app",
-    emptyOutDir: true,
+    // Some Pi installations serve a local trust certificate beside the app.
+    emptyOutDir: !existsSync(path.resolve(__dirname, "../src/static/app/certs")),
   },
   resolve: {
     alias: {

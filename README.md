@@ -21,10 +21,10 @@ cd ..
 INKY_SKIP_HARDWARE=1 uv run python run.py
 ```
 
-On a real Inky device:
+On a real Inky device, see the [Spectra 6 rendering guide](docs/spectra6.md) for the photo presets, previews and hardware diagnostics.
 
 ```bash
-uv sync --extra hardware
+uv sync --extra hardware --extra photos
 cd inky-gallery-ui && pnpm install && pnpm build
 cd ..
 uv run python run.py

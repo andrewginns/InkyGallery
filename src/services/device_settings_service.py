@@ -1,8 +1,12 @@
 import json
+import math
+import threading
 from copy import deepcopy
 from pathlib import Path
 
 from config.device_defaults import DEFAULT_DEVICE_SETTINGS
+from display.spectra import available_modes
+from utils.atomic import atomic_write
 
 
 def _merge_defaults(current: dict, defaults: dict) -> dict:
@@ -24,10 +28,11 @@ class DeviceSettingsService:
         "log_system_stats",
         "image_settings",
     }
-    IMAGE_SETTING_KEYS = {"saturation", "contrast", "sharpness", "brightness", "inky_saturation"}
+    IMAGE_SETTING_KEYS = {"saturation", "contrast", "sharpness", "brightness", "inky_saturation", "dither_mode"}
 
     def __init__(self, path: Path):
         self.path = Path(path)
+        self.lock = threading.RLock()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.ensure_exists()
 
@@ -46,8 +51,8 @@ class DeviceSettingsService:
             return json.load(fh)
 
     def save_settings(self, settings: dict):
-        with self.path.open("w") as fh:
-            json.dump(settings, fh, indent=4)
+        with self.lock:
+            atomic_write(self.path, json.dumps(settings, indent=4, allow_nan=False).encode())
 
     def get_settings(self) -> dict:
         return self.load_settings()
@@ -67,9 +72,10 @@ class DeviceSettingsService:
         return int(width), int(height)
 
     def update_settings(self, updates: dict) -> dict:
-        settings = self.prepare_updated_settings(updates)
-        self.save_settings(settings)
-        return settings
+        with self.lock:
+            settings = self.prepare_updated_settings(updates)
+            self.save_settings(settings)
+            return settings
 
     def prepare_updates_from_snapshot(self, snapshot: dict) -> dict:
         current = self.get_settings()
@@ -80,6 +86,8 @@ class DeviceSettingsService:
         return {key: snapshot[key] for key in self.MUTABLE_KEYS if key in snapshot}
 
     def prepare_updated_settings(self, updates: dict) -> dict:
+        if not isinstance(updates, dict):
+            raise ValueError("Device settings must be an object")
         unknown_keys = set(updates.keys()) - self.MUTABLE_KEYS
         if unknown_keys:
             unknown = ", ".join(sorted(unknown_keys))
@@ -103,11 +111,12 @@ class DeviceSettingsService:
         return settings
 
     def update_value(self, key: str, value, write=True):
-        settings = self.get_settings()
-        settings[key] = value
-        if write:
-            self.save_settings(settings)
-        return settings
+        with self.lock:
+            settings = self.get_settings()
+            settings[key] = value
+            if write:
+                self.save_settings(settings)
+            return settings
 
     def validate_settings(self, settings: dict):
         if not isinstance(settings.get("name"), str) or not settings["name"].strip():
@@ -131,10 +140,10 @@ class DeviceSettingsService:
         if width <= 0 or height <= 0 or width > 4096 or height > 4096:
             raise ValueError("resolution values must be between 1 and 4096")
         image_settings = settings.get("image_settings", {})
-        for key in ("saturation", "contrast", "sharpness", "brightness"):
-            value = float(image_settings.get(key, 1.0))
-            if value < 0 or value > 2:
-                raise ValueError(f"{key} must be between 0.0 and 2.0")
-        inky_saturation = float(image_settings.get("inky_saturation", 0.5))
-        if inky_saturation < 0 or inky_saturation > 1:
-            raise ValueError("inky_saturation must be between 0.0 and 1.0")
+        if image_settings.get("dither_mode", "photo") not in available_modes():
+            raise ValueError("Unsupported dither mode on this device")
+        for key in ("saturation", "contrast", "sharpness", "brightness", "inky_saturation"):
+            value = image_settings.get(key, 1.0)
+            upper = 1.0 if key == "inky_saturation" else 2.0
+            if type(value) not in (float, int) or not 0 <= value <= upper or not math.isfinite(value):
+                raise ValueError(f"{key} must be between 0.0 and {upper}")

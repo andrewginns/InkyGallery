@@ -1,6 +1,5 @@
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { Slider } from '@/components/ui/slider';
@@ -29,13 +28,24 @@ import {
   Info,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import type { DeviceSettings, PlaybackSettings } from '@/data/types';
+import InkPreview from '@/components/InkPreview';
+import type { DeviceSettings, DisplayStatus, DitherMode, PlaybackSettings } from '@/data/types';
 import type { ResolvedTheme, ThemePreference } from '@/lib/theme';
 
+const modes: Record<DitherMode, { label: string; help: string }> = {
+  photo: { label: 'Photo · Paper white', help: 'Preserves light skin tones and pale skies. Start at brightness 1.00.' },
+  fine: { label: 'Fine photo · Burkes + DBS', help: 'Refines the ink pattern for viewing at a distance. The first render takes several seconds.' },
+  atkinson: { label: 'Atkinson', help: 'More contrast at edges. Some highlights and shadows may lose detail.' },
+  graphics: { label: 'Graphics · Neutral text', help: 'Uses pure ink colours to keep grey type and lines free of coloured speckles.' },
+  classic: { label: 'Classic · Floyd–Steinberg', help: 'Original Gallery rendering. For a darker photo, try brightness 0.85.' },
+};
+
 interface SettingsProps {
+  displayStatus: DisplayStatus | null;
+  onRefresh: () => void;
   deviceSettings: DeviceSettings;
   playbackSettings: PlaybackSettings;
-  onSave: (deviceSettings: DeviceSettings, playbackSettings: PlaybackSettings) => void;
+  onSave: (deviceSettings: DeviceSettings, playbackSettings: PlaybackSettings, onSaved: () => void) => void;
   themePreference: ThemePreference;
   resolvedTheme: ResolvedTheme;
   onThemePreferenceChange: (themePreference: ThemePreference) => void;
@@ -43,6 +53,8 @@ interface SettingsProps {
 }
 
 export default function Settings({
+  displayStatus,
+  onRefresh,
   deviceSettings,
   playbackSettings,
   onSave,
@@ -51,43 +63,37 @@ export default function Settings({
   onThemePreferenceChange,
   saving = false,
 }: SettingsProps) {
-  const [localDevice, setLocalDevice] = useState(deviceSettings);
-  const [localPlayback, setLocalPlayback] = useState(playbackSettings);
-  const [hasChanges, setHasChanges] = useState(false);
-
-  useEffect(() => {
-    setLocalDevice(deviceSettings);
-    setLocalPlayback(playbackSettings);
-    setHasChanges(false);
-  }, [deviceSettings, playbackSettings]);
+  const [draftDevice, setDevice] = useState<DeviceSettings | null>(null);
+  const [draftPlayback, setPlayback] = useState<PlaybackSettings | null>(null);
+  const localDevice = draftDevice ?? deviceSettings;
+  const localPlayback = draftPlayback ?? playbackSettings;
+  const hasChanges = Boolean(draftDevice || draftPlayback);
+  const hardware = displayStatus?.hardware;
+  const mode = localDevice.image_settings.dither_mode ?? 'classic';
+  const hasSelection = Boolean(displayStatus?.active_asset_id || displayStatus?.preview_asset_id);
 
   const updateDevice = (patch: Partial<DeviceSettings>) => {
-    setLocalDevice((prev) => ({ ...prev, ...patch }));
-    setHasChanges(true);
+    setDevice((prev) => ({ ...(prev ?? deviceSettings), ...patch }));
   };
 
-  const updateImageSetting = (key: string, value: number) => {
-    setLocalDevice((prev) => ({
-      ...prev,
-      image_settings: { ...prev.image_settings, [key]: value },
-    }));
-    setHasChanges(true);
+  const updateImageSetting = <K extends keyof DeviceSettings['image_settings']>(
+    key: K, value: DeviceSettings['image_settings'][K]
+  ) => {
+    setDevice((prev) => {
+      const base = prev ?? deviceSettings;
+      return { ...base, image_settings: { ...base.image_settings, [key]: value } };
+    });
   };
 
-  const updatePlayback = (patch: Partial<PlaybackSettings>) => {
-    setLocalPlayback((prev) => ({ ...prev, ...patch }));
-    setHasChanges(true);
-  };
-
-  const handleSave = () => {
-    onSave(localDevice, localPlayback);
-  };
+  const updatePlayback = (patch: Partial<PlaybackSettings>) =>
+    setPlayback((prev) => ({ ...(prev ?? playbackSettings), ...patch }));
 
   const handleReset = () => {
-    setLocalDevice(deviceSettings);
-    setLocalPlayback(playbackSettings);
-    setHasChanges(false);
+    setDevice(null);
+    setPlayback(null);
   };
+
+  const handleSave = () => onSave(localDevice, localPlayback, handleReset);
 
   const defaults = {
     brightness: 1.0,
@@ -104,7 +110,7 @@ export default function Settings({
 
   return (
     <div className="flex flex-col h-full">
-      <div className="flex-1 overflow-auto px-4 pt-3 pb-24">
+      <div className="flex-1 overflow-auto px-4 pt-3 pb-40">
         {/* Playback Settings */}
         <section className="mb-6">
           <div className="flex items-center gap-2 mb-3">
@@ -248,6 +254,26 @@ export default function Settings({
               </Badge>
             </div>
 
+            {hardware?.driver_version && (
+              <div className="rounded-lg bg-muted/60 px-3 py-2.5 space-y-1 text-xs text-muted-foreground">
+                <div className="flex justify-between items-center gap-2">
+                  <span className="font-medium text-foreground">
+                    {hardware.dither_modes?.length ? 'Spectra 6 · 7.3″' : 'Inky display'}
+                  </span>
+                  <span>Inky {hardware.driver_version}</span>
+                </div>
+                {hardware.pi_model && <div>{hardware.pi_model}</div>}
+                {hardware.app_revision && <div>Gallery {hardware.app_revision.slice(0, 7)}</div>}
+                {hardware.refresh_speed && (
+                  <div>
+                    {hardware.refreshing ? 'Refreshing…' : hardware.refresh_speed.toLowerCase() + ' refresh'}
+                    {hardware.last_refresh_ms != null && ' · last ' + (hardware.last_refresh_ms / 1000).toFixed(1) + ' s'}
+                    {Boolean(hardware.skipped) && ' · ' + hardware.skipped + ' skipped'}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Orientation */}
             <div className="flex items-center justify-between">
               <Label className="text-sm flex items-center gap-2">
@@ -349,6 +375,25 @@ export default function Settings({
           </div>
 
           <div className="space-y-5 bg-card rounded-xl p-4">
+            {Boolean(hardware?.dither_modes?.length) && (
+              <div className="space-y-2.5">
+                <Label htmlFor="select-dithering" className="text-sm">Dithering</Label>
+                <Select value={mode} onValueChange={(v: DitherMode) => updateImageSetting('dither_mode', v)}>
+                  <SelectTrigger className="w-full rounded-lg text-sm" id="select-dithering">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(['photo', 'fine', 'atkinson', 'graphics', 'classic'] as const)
+                      .filter((key) => hardware?.dither_modes?.includes(key))
+                      .map((key) => <SelectItem key={key} value={key}>{modes[key].label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs leading-relaxed text-muted-foreground">{modes[mode]?.help}</p>
+                <InkPreview settings={localDevice} disabled={!hasSelection || saving} />
+                {!hasSelection && <p className="text-xs text-muted-foreground">Select a photo first to preview it.</p>}
+                <Separator />
+              </div>
+            )}
             {/* Brightness */}
             <EnhancementSlider
               icon={<Sun className="w-3.5 h-3.5" />}
@@ -404,7 +449,7 @@ export default function Settings({
             <Separator />
 
             {/* Inky Saturation */}
-            <EnhancementSlider
+            {(!hardware?.dither_modes?.length || mode === 'photo' || mode === 'classic') && <EnhancementSlider
               icon={<Droplets className="w-3.5 h-3.5" />}
               label="Inky Saturation"
               value={localDevice.image_settings.inky_saturation}
@@ -415,7 +460,19 @@ export default function Settings({
               onChange={(v) => updateImageSetting('inky_saturation', v)}
               isDefault={isDefault('inky_saturation')}
               hint="E-ink display color intensity"
-            />
+            />}
+            {Boolean(hardware?.dither_modes?.length) && (
+              <div className="space-y-2">
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Saved changes take effect on the next refresh. Redraw the current photo to see them immediately.
+                </p>
+                <Button variant="secondary" className="w-full rounded-lg gap-2" id="btn-redraw"
+                  disabled={saving || hasChanges || !displayStatus?.active_asset_id || hardware?.refreshing}
+                  onClick={onRefresh}>
+                  <RotateCw className="size-4" /> Redraw current photo
+                </Button>
+              </div>
+            )}
           </div>
         </section>
       </div>

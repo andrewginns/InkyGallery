@@ -1,3 +1,5 @@
+import io
+
 from flask import Blueprint, current_app, jsonify, request, send_file
 
 
@@ -20,6 +22,10 @@ def create_device_blueprint(device_settings_service, playback_controller, media_
 
     @blueprint.patch("/api/settings")
     def patch_app_settings():
+        with device_settings_service.lock:
+            return save_combined_settings()
+
+    def save_combined_settings():
         data = request.get_json(force=True, silent=True) or {}
         device_updates = data.get("device_settings") or {}
         playback_updates = data.get("playback_settings") or {}
@@ -57,6 +63,24 @@ def create_device_blueprint(device_settings_service, playback_controller, media_
     @blueprint.get("/api/display/status")
     def display_status():
         return jsonify(playback_controller.get_display_status())
+
+    @blueprint.post("/api/display/preview")
+    def preview_display():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or set(data) - {"image_settings", "inverted_image"}:
+            return jsonify({"error": "Expected image settings only"}), 400
+        try:
+            preview = playback_controller.simulate(data)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except RuntimeError as exc:
+            return jsonify({"error": str(exc)}), 503
+        stream = io.BytesIO()
+        preview.save(stream, "PNG", bits=4)
+        stream.seek(0)
+        response = send_file(stream, mimetype="image/png")
+        response.cache_control.no_store = True
+        return response
 
     @blueprint.get("/api/current-image")
     def get_current_image():

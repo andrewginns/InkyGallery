@@ -135,7 +135,21 @@ class PlaybackController:
             self.wake_event.set()
             return applied
 
-    def rerender_active(self):
+    def simulate(self, overrides):
+        # A preview can run while the physical display is busy.
+        settings = self.display_service.device_settings_service.prepare_updated_settings(overrides)
+        state = self.playback_repo.get_state()
+        prefix = "preview" if state.get("preview_asset_id") else "active"
+        asset_id = state.get(f"{prefix}_asset_id")
+        if not asset_id:
+            raise ValueError("Choose an image in Now Playing first")
+        target = self._resolve_render_target(asset_id, state.get(f"{prefix}_queue_item_id"))
+        return self.display_service.simulate(
+            settings, asset_id, fit_mode=target.get("fit_mode", "cover"),
+            background_mode=target.get("background_mode", "blur"), background_color=target.get("background_color"),
+        )
+
+    def rerender_active(self, *, force=False):
         with self.lock:
             state = self.playback_repo.get_state()
             active_asset_id = state.get("active_asset_id")
@@ -149,6 +163,7 @@ class PlaybackController:
             )
             render_result = self.display_service.render_asset(
                 render_target["asset_id"],
+                force=force,
                 fit_mode=render_target.get("fit_mode", "cover"),
                 background_mode=render_target.get("background_mode", "blur"),
                 background_color=render_target.get("background_color"),
@@ -264,6 +279,8 @@ class PlaybackController:
             "default_timeout_seconds": settings.get("default_timeout_seconds"),
             "time_remaining_seconds": self._time_remaining_seconds(state.get("display_expires_at")),
             "hardware": self.display_service.display_manager.get_status(),
+            "fit_cache": self.display_service.cache_info(),
+            "last_fit_ms": self.display_service.last_fit_ms,
         }
 
     def reconcile_state(self):
@@ -365,13 +382,15 @@ class PlaybackController:
 
         settings = self.playback_repo.get_settings()
         state = self.playback_repo.get_state()
+        state_key = "preview_queue_item_id" if preview and state.get("preview_queue_item_id") else "active_queue_item_id"
+        current_id = state.get(state_key) or state.get("active_queue_item_id")
         if settings["shuffle_enabled"] and direction == "next":
-            item = random.choice(items)
+            current_asset = (state.get("preview_asset_id") if preview else None) or state.get("active_asset_id")
+            different = [item for item in items if item["asset_id"] != current_asset]
+            item = random.choice(different or [item for item in items if item["id"] != current_id] or items)
             item["queue_item_id"] = item["id"]
             return item
 
-        state_key = "preview_queue_item_id" if preview and state.get("preview_queue_item_id") else "active_queue_item_id"
-        current_id = state.get(state_key) or state.get("active_queue_item_id")
         ordered_ids = [item["id"] for item in items]
         if current_id in ordered_ids:
             index = ordered_ids.index(current_id)
@@ -431,6 +450,14 @@ class PlaybackController:
                 expires_at = datetime.fromisoformat(state["display_expires_at"])
                 if datetime.now(timezone.utc) >= expires_at:
                     try:
+                        if not settings["loop_enabled"] and not settings["shuffle_enabled"]:
+                            enabled = self.queue_repo.list_items(enabled_only=True)
+                            if enabled and enabled[-1]["id"] == state.get("active_queue_item_id"):
+                                self.playback_repo.update_state({
+                                    "mode": "preview" if state.get("preview_asset_id") else "paused",
+                                    "display_expires_at": None, "updated_at": utcnow_iso(),
+                                })
+                                continue
                         self._commit_direction("next", preserve_preview=bool(state.get("preview_asset_id")))
                     except ValueError:
                         self.playback_repo.update_state(

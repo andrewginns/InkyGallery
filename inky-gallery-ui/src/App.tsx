@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   AlertTriangle,
   Image as ImageIcon,
@@ -19,6 +19,7 @@ import { usePlaybackPolling } from '@/hooks/usePlaybackPolling';
 import { useQueueActions } from '@/hooks/useQueueActions';
 import { useSettingsActions } from '@/hooks/useSettingsActions';
 import { useTheme } from '@/hooks/useTheme';
+import { rerenderActivePlayback } from '@/lib/api';
 
 type TabId = 'now-playing' | 'library' | 'queue' | 'settings';
 
@@ -30,9 +31,12 @@ const tabs: { id: TabId; label: string; icon: typeof MonitorPlay }[] = [
 ];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<TabId>('now-playing');
+  const [{ activeTab, previousTab }, setTabs] = useState<{ activeTab: TabId; previousTab: TabId }>({
+    activeTab: 'now-playing', previousTab: 'now-playing',
+  });
+  const setActiveTab = (next: TabId) =>
+    setTabs((tabs) => tabs.activeTab === next ? tabs : { activeTab: next, previousTab: tabs.activeTab });
   const [isRenderingToDevice, setIsRenderingToDevice] = useState(false);
-  const previousTabRef = useRef<TabId>('now-playing');
   const { busyMessage, errorMessage, setErrorMessage, runAction } = useActionState();
   const { themePreference, resolvedTheme, setThemePreference } = useTheme();
   const {
@@ -133,7 +137,7 @@ export default function App() {
     settings: 'Settings',
   }[activeTab];
 
-  const previousTabIndex = tabs.findIndex((tab) => tab.id === previousTabRef.current);
+  const previousTabIndex = tabs.findIndex((tab) => tab.id === previousTab);
   const activeTabIndex = tabs.findIndex((tab) => tab.id === activeTab);
   const pageTransitionClass =
     activeTabIndex === previousTabIndex
@@ -142,15 +146,12 @@ export default function App() {
       ? 'animate-page-slide-left'
       : 'animate-page-slide-right';
 
-  useEffect(() => {
-    previousTabRef.current = activeTab;
-  }, [activeTab]);
-
   const activeTabContent = (() => {
     switch (activeTab) {
       case 'now-playing':
         return (
           <NowPlaying
+            canSimulate={Boolean(displayStatus?.hardware.dither_modes?.length)}
             playbackState={playbackState}
             playbackSettings={playbackSettings}
             deviceSettings={deviceSettings}
@@ -197,6 +198,11 @@ export default function App() {
       case 'settings':
         return (
           <SettingsView
+            displayStatus={displayStatus}
+            onRefresh={() => runAction('Refreshing the current photo…', async () => {
+              await rerenderActivePlayback(true);
+              await refreshPlaybackAndDisplay();
+            })}
             deviceSettings={deviceSettings}
             playbackSettings={playbackSettings}
             onSave={handleSaveSettings}

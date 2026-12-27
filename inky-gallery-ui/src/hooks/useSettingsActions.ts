@@ -17,12 +17,13 @@ export function useSettingsActions({
   refreshPlaybackAndDisplay,
   runAction,
 }: UseSettingsActionsOptions) {
-  const handleSaveSettings = (nextDeviceSettings: DeviceSettings, nextPlaybackSettings: PlaybackSettings) =>
+  const handleSaveSettings = (nextDeviceSettings: DeviceSettings, nextPlaybackSettings: PlaybackSettings, onSaved: () => void) =>
     runAction('Saving settings…', async () => {
       const result = await updateAppSettings(nextDeviceSettings, nextPlaybackSettings);
       setDeviceSettings(result.device_settings);
       setPlaybackSettings(result.playback_settings);
       setDisplayStatus(result.display_status);
+      onSaved();
       await refreshPlaybackAndDisplay();
     });
 
